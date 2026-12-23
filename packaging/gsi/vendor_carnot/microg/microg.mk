@@ -5,7 +5,7 @@
 # When vendor/partner_gms or vendor/microg prebuilts are synced by build_gsi.sh --variant=microg,
 # this makefile pulls in the microG GmsCore / GsfProxy / FakeStore modules automatically.
 
-PRODUCT_PROPERTY_OVERRIDES += \
+PRODUCT_SYSTEM_EXT_PROPERTIES += \
     ro.carnot.microg.enabled=true \
     ro.carnot.memd.gms_compliant=true
 

@@ -28,7 +28,7 @@ diff --git a/drivers/block/zram/zram_drv.c b/drivers/block/zram/zram_drv.c
  static const char *default_compressor = CONFIG_ZRAM_DEF_COMP;
  
 +#ifdef CONFIG_ZRAM_MULTI_COMP
-+static const char *default_recomp = "zstd";
++static char *default_recomp = "zstd";
 +module_param(default_recomp, charp, 0444);
 +MODULE_PARM_DESC(default_recomp,
 +		 "Default secondary ZRAM recompression algorithm (\"none\" to disable)");

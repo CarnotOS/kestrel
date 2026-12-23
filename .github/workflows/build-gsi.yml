@@ -44,7 +44,7 @@ on:
       aosp_branch:
         description: 'AOSP manifest branch'
         required: false
-        default: 'android-15.0.0_r5'
+        default: 'android-15.0.0_r26'
         type: string
       skip_sync:
         description: 'Skip repo sync on persistent self-hosted runner (faster incremental rebuild)'

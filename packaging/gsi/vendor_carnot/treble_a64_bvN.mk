@@ -29,7 +29,7 @@ PRODUCT_MANUFACTURER := CarnotOS
 PRODUCT_MODEL := CarnotOS Kestrel A64 (2GB Go) GSI
 
 # Tighter Dalvik heap and HWUI texture budgets calibrated for 2 GB Go-class phones
-PRODUCT_PROPERTY_OVERRIDES += \
+PRODUCT_SYSTEM_EXT_PROPERTIES += \
     ro.carnot.gsi.target=treble_a64_bvN \
     ro.carnot.gsi.arch=a64 \
     ro.carnot.gsi.variant=$(CARNOT_VARIANT) \

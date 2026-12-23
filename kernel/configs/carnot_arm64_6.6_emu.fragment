@@ -8,9 +8,8 @@
 #   against 6.6.30-android15-8 with vermagic:
 #     "SMP preempt mod_unload modversions aarch64"
 #   This fragment keeps gki_defconfig's KMI-sensitive layout options intact
-#   (CONFIG_MODVERSIONS, CONFIG_CFI_CLANG, CONFIG_SHADOW_CALL_STACK,
-#   CONFIG_DEBUG_FS, CONFIG_SCHED_DEBUG, CONFIG_DEBUG_INFO_BTF,
-#   CONFIG_ARM64_4K_PAGES, CONFIG_HZ_250) while compiling CarnotOS memory &
+#   (MODVERSIONS, CFI_CLANG, SHADOW_CALL_STACK, DEBUG_FS, SCHED_DEBUG,
+#   DEBUG_INFO_BTF, ARM64_4K_PAGES, HZ_250) while compiling CarnotOS memory &
 #   ZRAM multi-comp physics directly built-in.
 
 # --- 1. Build Identity & GKI Module Loading Compatibility ---

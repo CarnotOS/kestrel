@@ -72,3 +72,33 @@ Measured live on 2-core ARM64 Android 15 (`emulator-5554`, `mem_balloon 950`, `c
 - **All 3 Carnot Core Apps (`Files + Clock + Calc`) warm simultaneously:** **`19.45 MB`** total physical DRAM (`carnot_apps_dram_kb=18579` = `18.14 MB` in `carnot-memd v0.7`), less than half of Stock `DeskClock` alone (`36.55 MB`).
 - **Full 5-App Daily-Driver Suite (`Launcher + IME + Files + Clock + Calc`):** **`51.60 MB`** combined physical DRAM vs **`197.10 MB`** Stock (`NexusLauncher + Gboard + DeskClock + DocumentsUI`, excluding Calculator) = **3.82x smaller** (or **`67.37 MB`** including `CarnotSystemUI` vs **`~332 MB`** Stock = **4.9x smaller**).
 - **Compute Affinity Verification (`carnot-memd v0.7`):** Every Carnot core app received `affinity mask 0x1` (interactive CPU 0) while foreground and cleanly restored to `0x3` on background; `org.carnot.sysui` remained protected as interactive core (`SwapPss = 0.67 MB`, zero freeze/compaction) with `0.00%` PSI stalls.
+
+## Stage 3B: Custom ARM64 Android 15 Kernel Live Boot & ZRAM Multi-Comp (`LZ4 -> ZSTD`) Proof
+
+Compiled from exact Android 15 `6.6.30-android15-8` (`dd9c02ccfe27`) with CarnotOS patches `0001..0004` + built-in `CONFIG_ZRAM_MULTI_COMP=y`, live-booted via `emulator -kernel /tmp/carnot-gcp-out/Image` (`results/custom-kernel-boot-verified.txt`):
+
+- **Live `uname -a`:** `Linux localhost 6.6.30-carnot-kestrel-4k+ #3 SMP PREEMPT aarch64` (booted cleanly to `sys.boot_completed=1` with all prebuilt `goldfish_*` and `virtio_*` modules loaded and zero panics)
+- **Live Boot-Default Patch Verification (pre-daemon):**
+  - `carnot_touch_boost_ms = 80`, `carnot_touch_uclamp_min = 512` (Patch 0003)
+  - `vm.page-cluster = 0`, `vm.swappiness = 100`, `lru_gen/min_ttl_ms = 1000` (Patch 0001)
+  - `zram0/comp_algorithm = [lz4]`, `zram0/recomp_algorithm = #1: lzo lzo-rle lz4 [zstd]` (Patch 0002 pre-armed at boot)
+- **`carnot-memd` v0.7 Live Auto-Detection on Custom Kernel:**
+  - `zram_recomp_avail=1`, `zram_recomp_runs=2`, `touch_boost_avail=1`, `reclaimed_phys_mb=889 MB`, `mem_available_mb=1274 MB` (with full GMS running!)
+- **Live ZRAM Compression Ratio Jump (`/sys/block/zram0/mm_stat`):**
+
+| Stage | Uncompressed (`orig_data`) | Compressed (`compr_data`) | Physical DRAM (`mem_used_total`) | Compression Ratio (Effective) |
+|---|---:|---:|---:|---:|
+| Stock Android 15 1.5 GB (LZ4 only) | `686.0 MB` | `204.6 MB` | `211.3 MB` | `3.35x` (`3.25x`) |
+| Custom Kernel Pure LZ4 Pageout | `622.2 MB` | `171.5 MB` | `198.3 MB` | `3.63x` (`3.14x`) |
+| Custom Kernel + `carnot-memd` v0.7 ZSTD Idle Recomp | `831.6 MB` | `186.8 MB` | `207.8 MB` | **`4.45x` (`4.00x`)** |
+| Controlled `idle -> zstd recompress -> zsmalloc compact` | **`683.2 MB`** | **`132.6 MB`** | **`137.3 MB`** | **`5.15x` (`4.98x`)** |
+
+## Stage 3C: Standalone Compiled-from-Source CarnotOS Kestrel Project Treble GSI (`carnot-kestrel-treble_arm64_bvN-vanilla.img.xz`)
+
+Compiled end-to-end from AOSP `android-15.0.0_r26` + TrebleDroid `android-15.0` (`carnot_treble_arm64_bvN-bp1a-userdebug`, all 173,422 build targets) with all 6 rebased CarnotOS patches (`aosp-patches/0001..0006`), `carnot-memd` v0.7 (`-Oz` ThinLTO), enforcing `carnot_memd.te`, and all 6 bare-metal Carnot apps (`results/gsi-build-verified.json`, `results/gsi-erofs-inspection.txt`):
+
+- **Flashable Artifact:** `/tmp/carnot-gcp-out/carnot-kestrel-treble_arm64_bvN-vanilla.img.xz` (**`778 MiB`** compressed from **`1,254,744,064 B` (`1.17 GiB`)** raw EROFS `lz4hc,9` / `big_pcluster`)
+- **SHA-256:** `f0c703a71baad12042f39d06aee99017b8dfd39acbde10d017b32bb8e03f22a0` (`shasum -a 256 -c` **OK**)
+- **EROFS Superblock (independently verified on macOS):** magic `0xE0F5E1E2`, block size `4096 B`, `266,625` blocks, `5,031` inodes, `dump.erofs OK`
+- **Build Fingerprint:** `CarnotOS/carnot_treble_arm64_bvN/tdgsi_arm64_ab:15/BP1A.250405.007/eng.ekansh:userdebug/test-keys`
+- **Post-Build Verification (`verify_gsi_image.py`):** **`23/23 PASS (0 failed)`** (AArch64 `carnot-memd` 30,656 B + `carnot-memd.rc`, all 6 Carnot APKs, all Carnot `system_ext` build properties including Scudo 250 ms, ART CMC 0.78, CompatScale 0.8x, zero-blur SurfaceFlinger, enforcing SELinux `carnot_memd_exec` label, vanilla clean with zero GMS bloat).

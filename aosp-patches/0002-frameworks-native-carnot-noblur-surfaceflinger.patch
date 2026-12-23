@@ -1,26 +1,19 @@
-From: CarnotOS Project <dev@carnot-os.org>
-Subject: [PATCH] frameworks/native: disable RenderEngine background blurs on CarnotOS
-
-Multi-pass Kawase/Gaussian blurs in SurfaceFlinger/RenderEngine consume
-significant GPU fill-rate and DMA-BUF offscreen buffers on entry-level GPUs
-(Mali-G52, Adreno 610, PowerVR). Enforce zero-blur composition by default
-when persist.sys.sf.disable_blurs=1 or ro.carnot.version is set.
-
----
- services/surfaceflinger/SurfaceFlinger.cpp | 8 +++++++-
- 1 file changed, 7 insertions(+), 1 deletion(-)
-
 diff --git a/services/surfaceflinger/SurfaceFlinger.cpp b/services/surfaceflinger/SurfaceFlinger.cpp
+index 7bea102..cd019a6 100644
 --- a/services/surfaceflinger/SurfaceFlinger.cpp
 +++ b/services/surfaceflinger/SurfaceFlinger.cpp
-@@ -512,7 +512,13 @@ SurfaceFlinger::SurfaceFlinger(Factory& factory) : SurfaceFlinger(factory, SkipI
-     mSupportsBlur = base::GetBoolProperty("ro.surface_flinger.supports_background_blur", false) &&
--            !base::GetBoolProperty("persist.sys.sf.disable_blurs", false);
-+            !base::GetBoolProperty("persist.sys.sf.disable_blurs", false) &&
-+            base::GetProperty("ro.carnot.version", "").empty();
-+
-+    if (!mSupportsBlur) {
-+        ALOGI("CarnotOS: SurfaceFlinger background blur pipeline disabled");
-+    }
--- 
-2.45.0
+@@ -492,8 +492,12 @@ SurfaceFlinger::SurfaceFlinger(Factory& factory) : SurfaceFlinger(factory, SkipI
+ 
+     property_get("ro.surface_flinger.supports_background_blur", value, "0");
+     bool supportsBlurs = atoi(value);
+-    mSupportsBlur = supportsBlurs;
+-    ALOGI_IF(!mSupportsBlur, "Disabling blur effects, they are not supported.");
++    char disableBlurVal[PROPERTY_VALUE_MAX];
++    property_get("persist.sys.sf.disable_blurs", disableBlurVal, "0");
++    char carnotVerVal[PROPERTY_VALUE_MAX];
++    property_get("ro.carnot.version", carnotVerVal, "");
++    mSupportsBlur = supportsBlurs && !atoi(disableBlurVal) && carnotVerVal[0] == '\0';
++    ALOGI_IF(!mSupportsBlur, "CarnotOS: Disabling blur effects, they are not supported or disabled.");
+ 
+     property_get("debug.sf.luma_sampling", value, "1");
+     mLumaSampling = atoi(value);

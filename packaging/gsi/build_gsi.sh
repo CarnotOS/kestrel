@@ -19,7 +19,7 @@ REPO_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
 TARGET="${TARGET:-treble_arm64_bvN}"
 VARIANT="${VARIANT:-vanilla}"
-AOSP_BRANCH="${AOSP_BRANCH:-android-15.0.0_r5}"
+AOSP_BRANCH="${AOSP_BRANCH:-android-15.0.0_r26}"
 BUILD_TYPE="${BUILD_TYPE:-userdebug}"
 WORK_DIR="${WORK_DIR:-$PWD/carnot-gsi-build}"
 OUT_DIR="${OUT_DIR:-${REPO_DIR}/dist/gsi}"
@@ -98,8 +98,8 @@ AOSP_PATCHES=(
     "0001-frameworks-base-carnot-minimal-system-server.patch|frameworks/base|1"
     "0002-frameworks-native-carnot-noblur-surfaceflinger.patch|frameworks/native|1"
     "0003-frameworks-base-carnot-lean-systemui-config.patch|frameworks/base|1"
-    "0004-bionic-scudo-aggressive-release.patch|external/scudo|3"
-    "0005-art-cmc-lowram-heap-utilization.patch|art|2"
+    "0004-bionic-scudo-aggressive-release.patch|external/scudo|1"
+    "0005-art-cmc-lowram-heap-utilization.patch|art|1"
     "0006-frameworks-base-compat-scale-policy.patch|frameworks/base|1"
 )
 
@@ -240,8 +240,9 @@ detect_lunch_target() {
 
     # Android 14 QPR2+ / Android 15 uses 3-tuple lunch: <product>-<release>-<build_type>
     local rel=""
-    for cand in ap4a ap3a ap2a bp1a trunk_staging; do
-        if [ -f "${WORK_DIR}/build/release/build_config/${cand}.scl" ] || \
+    for cand in bp1a ap4a ap3a trunk_staging ap2a; do
+        if [ -f "${WORK_DIR}/build/release/release_configs/${cand}.textproto" ] || \
+           [ -f "${WORK_DIR}/build/release/build_config/${cand}.scl" ] || \
            [ -f "${WORK_DIR}/build/release/build_config/${cand}.textproto" ]; then
             rel="${cand}"
             break
@@ -298,6 +299,10 @@ if [ "${SKIP_SYNC}" != "1" ]; then
         repo init -u https://android.googlesource.com/platform/manifest -b "${AOSP_BRANCH}" --depth=1
         mkdir -p .repo/local_manifests
         git clone https://github.com/TrebleDroid/treble_manifest .repo/local_manifests -b android-15.0 --depth=1
+        # TrebleDroid/vendor_hardware_overlay migrated default branch from pie -> main
+        if [ -f .repo/local_manifests/manifest.xml ]; then
+            sed -i 's|name="vendor_hardware_overlay" remote="td" revision="pie"|name="vendor_hardware_overlay" remote="td" revision="main"|g' .repo/local_manifests/manifest.xml
+        fi
         if [ "${VARIANT}" = "microg" ]; then
             cat > .repo/local_manifests/carnot_microg.xml <<'XML'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -311,6 +316,11 @@ XML
     fi
     echo "[carnot-gsi] Syncing AOSP + TrebleDroid sources..."
     repo sync -c --no-clone-bundle --no-tags --force-sync -j"$(nproc)"
+fi
+
+if [ -f "${WORK_DIR}/device/phh/treble/generate.sh" ] && [ ! -f "${WORK_DIR}/device/phh/treble/${TARGET}.mk" ]; then
+    echo "[carnot-gsi] Generating TrebleDroid product makefiles via device/phh/treble/generate.sh..."
+    (cd "${WORK_DIR}/device/phh/treble" && bash generate.sh)
 fi
 
 # 2. Stage CarnotOS vendor overlay, carnot-memd source, and bare-metal APKs

@@ -1,38 +1,76 @@
-From: CarnotOS Project <dev@carnot-os.org>
-Subject: [PATCH] frameworks/base/packages/SystemUI: disable heavy SystemUI subsystems on CarnotOS
-
-Live dumpsys meminfo dissection of Android 15 SystemUI shows 113.9 MB PSS
-(198.5 MB RSS) driven by 1,288 live View objects across 6 ViewRootImpl windows,
-29.1 MB Java heap, 24.0 MB native heap, and 24.1 MB mapped APK resources.
-
-This overlay config disables non-essential SystemUI features on CarnotOS
-(ambient display/doze, lockscreen smartspace, bubble overlays, PIP multi-window
-chrome, screen-record/magnifying overlays, wallpaper blurs) while preserving
-the status bar, notifications, lockscreen, and quick settings.
-
----
- packages/SystemUI/res/values/config.xml | 16 ++++++++--------
- 1 file changed, 8 insertions(+), 8 deletions(-)
-
 diff --git a/packages/SystemUI/res/values/config.xml b/packages/SystemUI/res/values/config.xml
+index 113f3d2bc..125793510 100644
 --- a/packages/SystemUI/res/values/config.xml
 +++ b/packages/SystemUI/res/values/config.xml
-@@ -42,14 +42,14 @@
--    <bool name="config_enableLockScreenRotation">true</bool>
--    <bool name="config_dozeAlwaysOnDisplayAvailable">true</bool>
--    <bool name="config_enableVisualQueryAttentionDetection">true</bool>
--    <bool name="config_communalServiceEnabled">true</bool>
--    <bool name="config_enableBouncerUserSwitcher">true</bool>
--    <bool name="config_enableShellDragAndDrop">true</bool>
--    <bool name="config_pipEnableEnterSplitButton">true</bool>
--    <bool name="config_enableFullscreenUserSwitcher">true</bool>
-+    <bool name="config_enableLockScreenRotation">false</bool>
-+    <bool name="config_dozeAlwaysOnDisplayAvailable">false</bool>
-+    <bool name="config_enableVisualQueryAttentionDetection">false</bool>
-+    <bool name="config_communalServiceEnabled">false</bool>
-+    <bool name="config_enableBouncerUserSwitcher">false</bool>
-+    <bool name="config_enableShellDragAndDrop">false</bool>
-+    <bool name="config_pipEnableEnterSplitButton">false</bool>
-+    <bool name="config_enableFullscreenUserSwitcher">false</bool>
--- 
-2.45.0
+@@ -201,7 +201,7 @@
+     <bool name="doze_pulse_on_significant_motion">false</bool>
+ 
+     <!-- Doze: check proximity sensor before pulsing? -->
+-    <bool name="doze_proximity_check_before_pulse">true</bool>
++    <bool name="doze_proximity_check_before_pulse">false</bool>
+ 
+     <!-- Doze: only register sensors that use prox when device is in certain Display states. This
+      delays registering sensors when device first shows dozing UI but the
+@@ -212,7 +212,7 @@
+      If both this parameter and doze_selectively_register_prox are true, registration for the
+      sensor will be delayed when the device first enters dozing but the device has not entered its
+      low powered state yet. -->
+-    <bool name="doze_single_tap_uses_prox">true</bool>
++    <bool name="doze_single_tap_uses_prox">false</bool>
+ 
+     <!-- Doze: whether the single tap sensor uses the proximity sensor in the given posture.
+         See doze_single_tap_uses_prox for usage. -->
+@@ -227,7 +227,7 @@
+      If both this parameter and doze_selectively_register_prox are true, registration for the
+      sensor will be delayed when the device first enters dozing but the device has not entered its
+      low powered state yet. -->
+-    <bool name="doze_long_press_uses_prox">true</bool>
++    <bool name="doze_long_press_uses_prox">false</bool>
+ 
+     <!-- Doze: duration to avoid false pickup gestures triggered by notification vibrations -->
+     <integer name="doze_pickup_vibration_threshold">2000</integer>
+@@ -436,7 +436,7 @@
+     <bool name="config_hideDividersDuringExpand">true</bool>
+ 
+     <!-- Whether or not child notifications that are part of a group will have shadows. -->
+-    <bool name="config_enableShadowOnChildNotifications">true</bool>
++    <bool name="config_enableShadowOnChildNotifications">false</bool>
+ 
+     <!-- If true, group numbers are shown in the expander instead of via "+N" overflow number -->
+     <bool name="config_showNotificationGroupCountInExpander">true</bool>
+@@ -464,7 +464,7 @@
+     </integer-array>
+ 
+     <!-- Smart replies in notifications: Whether smart replies in notifications are enabled. -->
+-    <bool name="config_smart_replies_in_notifications_enabled">true</bool>
++    <bool name="config_smart_replies_in_notifications_enabled">false</bool>
+ 
+     <!-- Smart replies in notifications: Whether we disable the feature unless the app targets P -->
+     <bool name="config_smart_replies_in_notifications_requires_targeting_p">true</bool>
+@@ -480,7 +480,7 @@
+ 
+     <!-- Smart replies in notifications: Whether smart suggestions in notifications are enabled in
+          heads-up notifications.  -->
+-    <bool name="config_smart_replies_in_notifications_show_in_heads_up">true</bool>
++    <bool name="config_smart_replies_in_notifications_show_in_heads_up">false</bool>
+ 
+     <!-- Smart replies in notifications: Minimum number of system generated smart replies that
+          should be shown in a notification. If we cannot show at least this many replies we instead
+@@ -893,7 +893,7 @@
+     <bool name="config_enablePrivacyDot">true</bool>
+ 
+     <!-- Flag to enable privacy chip animation, it shall be true for normal case -->
+-    <bool name="config_enablePrivacyChipAnimation">true</bool>
++    <bool name="config_enablePrivacyChipAnimation">false</bool>
+ 
+     <!-- Class for the communal source connector to be used -->
+     <string name="config_communalSourceConnector" translatable="false"></string>
+@@ -1077,7 +1077,7 @@
+     </string-array>
+ 
+     <!--  Whether to use a machine learning model for back gesture falsing. -->
+-    <bool name="config_useBackGestureML">true</bool>
++    <bool name="config_useBackGestureML">false</bool>
+ 
+     <!-- Whether volume panel should use the large screen layout or not -->
+     <bool name="volume_panel_is_large_screen">false</bool>

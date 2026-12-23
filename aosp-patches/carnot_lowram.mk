@@ -5,7 +5,7 @@
 PRODUCT_BRAND := CarnotOS
 PRODUCT_ENABLE_UFFD_GC := true
 
-PRODUCT_PROPERTY_OVERRIDES += \
+PRODUCT_SYSTEM_EXT_PROPERTIES += \
     ro.carnot.version=0.7 \
     ro.carnot.codename=Kestrel \
     ro.carnot.minimal_services=true \

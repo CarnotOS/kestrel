@@ -1,59 +1,25 @@
-From: CarnotOS Project <dev@carnot-os.org>
-Subject: [PATCH] frameworks/base: CTS-compliant transparent 0.8x compat render-buffer downscaling policy
-
-Many budget smartphones ship 1080x2400 FHD+ panels paired with entry-level
-GPUs (Mali-G52, Adreno 610, PowerVR GE8320) and 2 GB - 3 GB LPDDR4X RAM.
-Triple-buffered RGBA_8888 surfaces at 1080x2400 consume ~31 MB of pinned
-DMA-BUF graphic RAM per heavy window and saturate shader fill-rate on
-social, video, map, and game apps.
-
-Hook Android's official CompatModePackages.getCompatScale() mechanism to
-apply a transparent 0.8x render-buffer downscaling factor (compatScale = 1.25f,
-cutting rendered pixels, GPU fragment fill-rate, and Surface/BufferQueue
-DMA-BUF memory by 36%) strictly for eligible heavy third-party apps on
-1080p+ low-RAM devices.
-
-Strict CTS & Google Play Store compliance guarantees:
-  1. Always returns 1.0f when ActivityManager.isRunningInUserTestHarness()
-     is true (automated CTS / VTS / tradefed runs).
-  2. Never overrides explicit user, GameManager, DOWNSCALED, or
-     CompatScaleProvider settings.
-  3. Automatically inactive (1.0f) on displays with physical short edge
-     < 1080 px (e.g. 720p screens remain at native 1.0x).
-  4. Never scales system/privileged apps, debuggable apps, GMS/Play Store,
-     Carnot shell packages, or *.cts.* / *.test.* packages.
-  5. Fully transparent to apps: logical DisplayMetrics, touch input mapping,
-     and SDK/NDK ABIs remain 100% unchanged.
-  6. Controllable via ro.carnot.compat_scale.{enabled,factor,min_short_edge_px}
-     and persist.carnot.compat_scale.{packages,exempt}.
-
----
- .../android/server/wm/CompatModePackages.java      | 123 +++++++++++++++++++++-
- 1 file changed, 122 insertions(+), 1 deletion(-)
-
 diff --git a/services/core/java/com/android/server/wm/CompatModePackages.java b/services/core/java/com/android/server/wm/CompatModePackages.java
+index a63ae2e1b..e9b4ced6a 100644
 --- a/services/core/java/com/android/server/wm/CompatModePackages.java
 +++ b/services/core/java/com/android/server/wm/CompatModePackages.java
-@@ -26,6 +26,7 @@ import static com.android.server.wm.WindowManagerDebugConfig.TAG_WITH_CLASS_NAME
- import static com.android.server.wm.WindowManagerDebugConfig.TAG_WM;
- 
- import android.app.ActivityManager;
-+import android.app.ActivityThread;
- import android.app.compat.CompatChanges;
- import android.compat.annotation.ChangeId;
- import android.compat.annotation.Disabled;
-@@ -42,6 +43,7 @@ import android.os.SystemProperties;
+@@ -40,7 +40,9 @@ import android.os.Handler;
+ import android.os.Looper;
+ import android.os.Message;
+ import android.os.RemoteException;
++import android.os.SystemProperties;
  import android.os.UserHandle;
- import android.util.AtomicFile;
- import android.util.Slog;
 +import android.text.TextUtils;
- import android.util.SparseArray;
- import android.util.Xml;
+ import android.util.AtomicFile;
+ import android.util.DisplayMetrics;
+ import android.util.Slog;
+@@ -538,7 +540,121 @@ public final class CompatModePackages {
+             }
+         }
  
-@@ -106,6 +108,18 @@ public final class CompatModePackages {
-     private final AtomicFile mFile;
-     private final CompatHandler mHandler;
- 
+-        return 1f;
++        return getCarnotBudgetDownscaleCompatScale(packageName, uid);
++    }
++
 +    /* CarnotOS transparent render-buffer downscale policy defaults */
 +    private static final boolean CARNOT_COMPAT_SCALE_ENABLED =
 +            SystemProperties.getBoolean("ro.carnot.compat_scale.enabled", true);
@@ -66,22 +32,6 @@ diff --git a/services/core/java/com/android/server/wm/CompatModePackages.java b/
 +    private static final String CARNOT_PROP_EXTRA_PACKAGES = "persist.carnot.compat_scale.packages";
 +    private static final String CARNOT_PROP_EXEMPT_PACKAGES = "persist.carnot.compat_scale.exempt";
 +
-     private final HashMap<String, Integer> mPackages = new HashMap<String, Integer>();
- 
-     private static final int MSG_WRITE = 300;
-@@ -360,7 +374,114 @@ public final class CompatModePackages {
-             }
-         }
- 
--        return 1f;
-+        return getCarnotBudgetDownscaleCompatScale(packageName, uid);
-+    }
-+
-+    /**
-+     * CarnotOS CTS-compliant transparent render-buffer downscaling policy.
-+     * Returns 1f / factor (e.g. 1.25f for 0.8x render surface) only for
-+     * eligible heavy third-party apps on 1080p+ low-RAM devices.
-+     */
 +    private float getCarnotBudgetDownscaleCompatScale(String packageName, int uid) {
 +        if (!CARNOT_COMPAT_SCALE_ENABLED || TextUtils.isEmpty(packageName)) {
 +            return 1f;
@@ -125,8 +75,8 @@ diff --git a/services/core/java/com/android/server/wm/CompatModePackages.java b/
 +    }
 +
 +    private boolean isCarnotDefaultDisplayHighRes() {
-+        final DisplayContent dc = mService.mRoot != null
-+                ? mService.mRoot.getDefaultDisplay() : null;
++        final DisplayContent dc = mService.mRootWindowContainer != null
++                ? mService.mRootWindowContainer.getDefaultDisplay() : null;
 +        if (dc == null) {
 +            return false;
 +        }
@@ -153,7 +103,7 @@ diff --git a/services/core/java/com/android/server/wm/CompatModePackages.java b/
 +    private static ApplicationInfo getCarnotApplicationInfo(String packageName, int uid) {
 +        try {
 +            final int userId = UserHandle.getUserId(uid);
-+            return ActivityThread.getPackageManager().getApplicationInfo(
++            return AppGlobals.getPackageManager().getApplicationInfo(
 +                    packageName, 0, userId);
 +        } catch (Exception e) {
 +            return null;
@@ -184,6 +134,4 @@ diff --git a/services/core/java/com/android/server/wm/CompatModePackages.java b/
 +        return false;
      }
  
-     private int getPackageFlags(String packageName) {
--- 
-2.45.0
+     void registerCompatScaleProvider(@CompatScaleProvider.CompatScaleModeOrderId int id,

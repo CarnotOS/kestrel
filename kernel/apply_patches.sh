@@ -182,16 +182,19 @@ def apply_0002_anchor(kdir):
     if "default_recomp" in txt:
         return
 
-    has_num_active = os.path.exists(zram_h) and "num_active_comps" in read_text(zram_h)
-    zcomp_h = os.path.join(kdir, "drivers/block/zram/zcomp.h")
-    has_zcomp_avail = (
-        "zcomp_available_algorithm" in txt
-        or (os.path.exists(zcomp_h) and "zcomp_available_algorithm" in read_text(zcomp_h))
+    # Real Linux 6.6 increments zram->num_active_comps inside disksize_store();
+    # only initialize it directly on older/minimal trees that assign it in zram_add().
+    uses_comp_set = "comp_algorithm_set(zram, ZRAM_PRIMARY_COMP, default_compressor);" in txt
+    has_num_active = (
+        not uses_comp_set
+        and "zram->num_active_comps++" not in txt
+        and os.path.exists(zram_h)
+        and "num_active_comps" in read_text(zram_h)
     )
 
     param_block = (
         "\n#ifdef CONFIG_ZRAM_MULTI_COMP\n"
-        "static const char *default_recomp = \"zstd\";\n"
+        "static char *default_recomp = \"zstd\";\n"
         "module_param(default_recomp, charp, 0444);\n"
         "MODULE_PARM_DESC(default_recomp,\n"
         "\t\t \"Default secondary ZRAM recompression algorithm (\\\"none\\\" to disable)\");\n"
@@ -202,37 +205,52 @@ def apply_0002_anchor(kdir):
         raise RuntimeError("0002: could not locate default_compressor in zram_drv.c")
     txt = txt[:m.end()] + param_block + txt[m.end():]
 
-    avail_cond = (
-        "\t    zcomp_available_algorithm(default_recomp)"
-        if has_zcomp_avail
-        else "\t    crypto_has_alg(default_recomp, 0, 0)"
-    )
-    set_active = "\t\t\tzram->num_active_comps = 2;\n" if has_num_active else ""
-    arm_block = (
-        "\n#ifdef CONFIG_ZRAM_MULTI_COMP\n"
-        "\t/* CarnotOS: pre-arm ZSTD secondary idle recompression tier */\n"
-        "\tif (default_recomp && strcmp(default_recomp, \"none\") != 0 &&\n"
-        f"{avail_cond}) {{\n"
-        "\t\tzram->comp_algs[ZRAM_SECONDARY_COMP] =\n"
-        "\t\t\tkstrdup(default_recomp, GFP_KERNEL);\n"
-        "\t\tif (zram->comp_algs[ZRAM_SECONDARY_COMP]) {\n"
-        f"{set_active}"
-        "\t\t} else {\n"
-        "\t\t\tpr_warn(\"zram: failed to arm default recomp %s\\n\",\n"
-        "\t\t\t\tdefault_recomp);\n"
-        "\t\t}\n"
-        "\t}\n"
-        "#endif\n"
-    )
-    # Insert right after primary compressor assignment in zram_add()
-    m2 = re.search(
-        r"([ \t]*zram->comp_algs\[ZRAM_PRIMARY_COMP\]\s*=\s*default_compressor;\n"
-        r"(?:[ \t]*zram->num_active_comps\s*=\s*1;\n)?)",
-        txt,
-    )
-    if not m2:
-        raise RuntimeError("0002: could not locate ZRAM_PRIMARY_COMP init in zram_drv.c")
-    txt = txt[:m2.end()] + arm_block + txt[m2.end():]
+    if uses_comp_set:
+        arm_block = (
+            "\n#ifdef CONFIG_ZRAM_MULTI_COMP\n"
+            "\t/* CarnotOS: pre-arm ZSTD secondary idle recompression tier */\n"
+            "\tif (default_recomp && strcmp(default_recomp, \"none\") != 0) {\n"
+            "\t\tchar *recomp = kstrdup(default_recomp, GFP_KERNEL);\n\n"
+            "\t\tif (recomp)\n"
+            "\t\t\tcomp_algorithm_set(zram, ZRAM_SECONDARY_COMP, recomp);\n"
+            "\t\telse\n"
+            "\t\t\tpr_warn(\"zram: failed to arm default recomp %s\\n\",\n"
+            "\t\t\t\tdefault_recomp);\n"
+            "\t}\n"
+            "#endif\n"
+        )
+        txt, count = re.subn(
+            r"([ \t]*comp_algorithm_set\(zram,\s*ZRAM_PRIMARY_COMP,\s*default_compressor\);\n)",
+            lambda m_hit: m_hit.group(1) + arm_block,
+            txt,
+        )
+        if count == 0:
+            raise RuntimeError("0002: could not locate comp_algorithm_set(ZRAM_PRIMARY_COMP) in zram_drv.c")
+    else:
+        set_active = "\t\t\tzram->num_active_comps = 2;\n" if has_num_active else ""
+        arm_block = (
+            "\n#ifdef CONFIG_ZRAM_MULTI_COMP\n"
+            "\t/* CarnotOS: pre-arm ZSTD secondary idle recompression tier */\n"
+            "\tif (default_recomp && strcmp(default_recomp, \"none\") != 0) {\n"
+            "\t\tzram->comp_algs[ZRAM_SECONDARY_COMP] =\n"
+            "\t\t\tkstrdup(default_recomp, GFP_KERNEL);\n"
+            "\t\tif (zram->comp_algs[ZRAM_SECONDARY_COMP]) {\n"
+            f"{set_active}"
+            "\t\t} else {\n"
+            "\t\t\tpr_warn(\"zram: failed to arm default recomp %s\\n\",\n"
+            "\t\t\t\tdefault_recomp);\n"
+            "\t\t}\n"
+            "\t}\n"
+            "#endif\n"
+        )
+        m2 = re.search(
+            r"([ \t]*zram->comp_algs\[ZRAM_PRIMARY_COMP\]\s*=\s*default_compressor;\n"
+            r"(?:[ \t]*zram->num_active_comps\s*=\s*1;\n)?)",
+            txt,
+        )
+        if not m2:
+            raise RuntimeError("0002: could not locate ZRAM_PRIMARY_COMP init in zram_drv.c")
+        txt = txt[:m2.end()] + arm_block + txt[m2.end():]
     write_text(zram_c, txt)
 
 
@@ -461,7 +479,8 @@ def apply_0004_anchor(kdir):
 
         m_seq = re.search(
             r"([ \t]*ra->start\s*\+=\s*ra->size;\n"
-            r"[ \t]*ra->size\s*=\s*get_next_ra_size\(ra,\s*max_pages\);\n"
+            r"(?:[ \t]*/\*[\s\S]*?\*/\n)?"
+            r"[ \t]*ra->size\s*=\s*(?:max\(ra->size,\s*)?get_next_ra_size\(ra,\s*max_pages\)\)?;\n"
             r"[ \t]*ra->async_size\s*=\s*ra->size;\n)",
             txt,
         )

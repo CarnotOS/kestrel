@@ -1,79 +1,27 @@
-From: CarnotOS Project <dev@carnot-os.org>
-Subject: [PATCH] bionic/scudo: tighten Scudo release_to_os_interval_ms to 250ms on CarnotOS
-
-Stock Android Scudo (AndroidConfig and AndroidSvelteConfig) clamps
-MinReleaseToOsIntervalMs and DefaultReleaseToOsIntervalMs to 1000 ms across
-both Primary and Secondary allocators. Under bursty C++/Skia/WebView/Chromium
-allocations common in Play Store apps (Chrome, Instagram, YouTube, TikTok,
-WhatsApp), freed native pages sit unreturned in Scudo caches for up to a full
-second, inflating peak RSS/PSS on 1.5 GB - 3 GB devices and triggering
-unnecessary LMKD kills or ZRAM thrashing.
-
-Tighten Scudo's default release-to-OS interval from 1000 ms to 250 ms (and
-lower MinReleaseToOsIntervalMs from 1000 ms to 100 ms so mallopt/SCUDO_OPTIONS
-and ro.carnot.scudo.release_interval_ms can tune down safely) across
-AndroidConfig and AndroidSvelteConfig.
-
-100% Android NDK/SDK/CTS & Google Play Store compliant:
-  - POSIX malloc/free/realloc/calloc and NDK ABI semantics are unchanged.
-  - mallopt(M_DECAY_TIME, ...) and M_PURGE / M_PURGE_ALL continue to pass
-    all bionic/CTS allocator tests while releasing idle pages via
-    madvise(MADV_DONTNEED) 4x faster across every process on the device.
-
----
- external/scudo/standalone/allocator_config.h | 16 ++++++++++------
- 1 file changed, 10 insertions(+), 6 deletions(-)
-
-diff --git a/external/scudo/standalone/allocator_config.h b/external/scudo/standalone/allocator_config.h
---- a/external/scudo/standalone/allocator_config.h
-+++ b/external/scudo/standalone/allocator_config.h
-@@ -232,18 +232,20 @@ struct AndroidConfig {
-     static const bool MaySupportMemoryTagging = true;
-     static const uptr RegionSizeLog = 28U;
-     static const uptr GroupSizeLog = 20U;
--    static const s32 MinReleaseToOsIntervalMs = 1000;
-+    /* CarnotOS: release freed C++/Skia/WebView pages within 250 ms */
-+    static const s32 MinReleaseToOsIntervalMs = 100;
-     static const s32 MaxReleaseToOsIntervalMs = 1000;
--    static const s32 DefaultReleaseToOsIntervalMs = 1000;
-+    static const s32 DefaultReleaseToOsIntervalMs = 250;
-   };
-   using Primary = SizeClassAllocator64<PrimaryConfig>;
- 
-   struct SecondaryCacheConfig {
-     static const u32 EntriesArraySize = 256U;
-     static const u32 QuarantineSize = 0U;
-     static const u32 DefaultMaxEntriesCount = 32U;
-     static const uptr DefaultMaxEntrySize = 2UL << 20;
--    static const s32 DefaultReleaseToOsIntervalMs = 1000;
-+    static const s32 MinReleaseToOsIntervalMs = 100;
-+    static const s32 DefaultReleaseToOsIntervalMs = 250;
-   };
-   struct SecondaryConfig {
-     template <typename Config>
-@@ -286,18 +288,20 @@ struct AndroidSvelteConfig {
-     static const bool MaySupportMemoryTagging = false;
-     static const uptr RegionSizeLog = 27U;
+diff --git a/standalone/allocator_config.h b/standalone/allocator_config.h
+index 60f59bd..8b2cd6a 100644
+--- a/standalone/allocator_config.h
++++ b/standalone/allocator_config.h
+@@ -110,8 +110,10 @@ struct AndroidConfig {
      static const uptr GroupSizeLog = 18U;
+     typedef uptr CompactPtrT;
+ #endif
 -    static const s32 MinReleaseToOsIntervalMs = 1000;
 +    /* CarnotOS: release freed C++/Skia/WebView pages within 250 ms */
 +    static const s32 MinReleaseToOsIntervalMs = 100;
      static const s32 MaxReleaseToOsIntervalMs = 1000;
--    static const s32 DefaultReleaseToOsIntervalMs = 1000;
 +    static const s32 DefaultReleaseToOsIntervalMs = 250;
    };
-   using Primary = SizeClassAllocator64<PrimaryConfig>;
- 
-   struct SecondaryCacheConfig {
-     static const u32 EntriesArraySize = 64U;
-     static const u32 QuarantineSize = 0U;
-     static const u32 DefaultMaxEntriesCount = 4U;
-     static const uptr DefaultMaxEntrySize = 1UL << 20;
--    static const s32 DefaultReleaseToOsIntervalMs = 1000;
-+    static const s32 MinReleaseToOsIntervalMs = 100;
-+    static const s32 DefaultReleaseToOsIntervalMs = 250;
+ #if SCUDO_CAN_USE_PRIMARY64
+   template <typename Config> using PrimaryT = SizeClassAllocator64<Config>;
+@@ -125,8 +127,9 @@ struct AndroidConfig {
+       static const u32 QuarantineSize = 32U;
+       static const u32 DefaultMaxEntriesCount = 32U;
+       static const uptr DefaultMaxEntrySize = 2UL << 20;
+-      static const s32 MinReleaseToOsIntervalMs = 0;
++      static const s32 MinReleaseToOsIntervalMs = 100;
+       static const s32 MaxReleaseToOsIntervalMs = 1000;
++      static const s32 DefaultReleaseToOsIntervalMs = 250;
+     };
+     template <typename Config> using CacheT = MapAllocatorCache<Config>;
    };
-   struct SecondaryConfig {
-     template <typename Config>
--- 
-2.45.0

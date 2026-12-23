@@ -27,7 +27,7 @@ PRODUCT_BRAND := CarnotOS
 PRODUCT_MANUFACTURER := CarnotOS
 PRODUCT_MODEL := CarnotOS Kestrel ARM64 GSI
 
-PRODUCT_PROPERTY_OVERRIDES += \
+PRODUCT_SYSTEM_EXT_PROPERTIES += \
     ro.carnot.gsi.target=treble_arm64_bvN \
     ro.carnot.gsi.arch=arm64 \
     ro.carnot.gsi.variant=$(CARNOT_VARIANT) \
