@@ -1,8 +1,8 @@
-# CarnotOS: Kestrel (v1.0.0)
+# CarnotOS: Kestrel (v1.0.1)
 
 **The operating system experience every human deserves, whatever their smartphone costs.**
 
-CarnotOS Kestrel `v1.0.0` is now a **real, downloadable, compiled-from-source Android 15 operating system** (`1.17 GiB` raw EROFS `lz4hc,9` Project Treble GSI, `778 MiB` `.img.xz`, ~3x smaller than Stock Android 15) paired with a **live-booted custom ARM64 Android 15 kernel (`6.6.30-carnot-kestrel-4k+`)** delivering **`5.15x` live LZ4-to-ZSTD ZRAM compression** (`683.2 MB` uncompressed stored in `137.3 MB` physical DRAM).
+CarnotOS Kestrel `v1.0.1` is a **real, downloadable, compiled-from-source Android 15 operating system** shipping BOTH **`treble_arm64_bvN`** (`1.17 GiB` raw EROFS / `778 MiB` `.img.xz`, ~3x smaller than Stock Android 15) and **`treble_a64_bvN`** (`893.9 MiB` raw EROFS / `571 MiB` `.img.xz`, built specifically for 2 GB Go-class budget phones), with **zero-patch live boot verified under enforcing SELinux**, **certificate-pinned microG readiness (`5/5` Self-Check PASS, 0 MB vanilla overhead)**, and a **live-booted custom ARM64 Android 15 kernel (`6.6.30-carnot-kestrel-4k+`)** delivering **`5.15x` live LZ4-to-ZSTD ZRAM compression**.
 
 A smartphone is the primary computer, bank, camera, classroom, and lifeline for billions of people. Yet if you buy an entry-level phone today, the operating system itself consumes over half your memory before you open a single app. Tapping Home stalls for half a second. Opening the keyboard pushes your browser out of memory. Switching back to a message you were just typing reloads the whole app from scratch.
 
@@ -25,26 +25,32 @@ Global DRAM pressure and rising component costs mean 2 GB to 4 GB phones are not
 
 ---
 
-## Download & Flash CarnotOS Kestrel v1.0
+## Download & Flash CarnotOS Kestrel v1.0.1
 
-All compiled v1.0.0 binaries, checksums, bare-metal APKs, Magisk/KernelSU module, custom ARM64 kernel, and the standalone Project Treble GSI are published on [GitHub Releases (`v1.0.0-kestrel`)](https://github.com/CarnotOS/kestrel/releases/tag/v1.0.0-kestrel):
+All compiled `v1.0.1` binaries, SHA-256 checksums, bare-metal APKs, Magisk/KernelSU module, custom ARM64 kernel, and BOTH standalone Project Treble GSIs (`arm64_bvN` + `a64_bvN`) are published on [GitHub Releases (`v1.0.1-kestrel`)](https://github.com/CarnotOS/kestrel/releases/tag/v1.0.1-kestrel):
 
-1. **Full Flashable Standalone ROM (Project Treble GSI, Android 15 EROFS):**
-   Download `carnot-kestrel-treble_arm64_bvN-vanilla.img.xz` (**`778 MiB`** compressed / **`1.17 GiB`** raw EROFS `lz4hc,9`, compiled from AOSP `android-15.0.0_r26` + TrebleDroid `android-15.0` with all 6 CarnotOS patches `0001..0006`, `carnot-memd` v0.7, enforcing SELinux, and all 6 bare-metal Carnot apps) and its `.sha256` from [`v1.0.0-kestrel`](https://github.com/CarnotOS/kestrel/releases/tag/v1.0.0-kestrel):
+1. **Full Flashable Standalone ROMs (Project Treble GSI, Android 15 EROFS, microG-Ready):**
+   - **64-bit ARM64 phones (3 GB to 8 GB RAM):** `carnot-kestrel-treble_arm64_bvN-vanilla.img.xz` (**`778 MiB`** compressed / **`1.17 GiB`** raw EROFS `lz4hc,9`, **zero-patch live-boot verified**)
+   - **2 GB Go-class budget phones (64-bit kernel / 32-bit userspace):** `carnot-kestrel-treble_a64_bvN-vanilla.img.xz` (**`571 MiB`** compressed / **`893.9 MiB`** raw EROFS `lz4hc,9`, `go_2gb` Dalvik/HWUI budget)
+   - Both images are pure vanilla (`0 MB` GMS overhead) compiled from AOSP `android-15.0.0_r26` + TrebleDroid `android-15.0` with all 7 CTS-compliant CarnotOS patches (`0001..0007`), PID 1 `carnot-memd` v0.7 in enforcing SELinux (`u:r:carnot_memd:s0`), certificate-pinned microG signature spoofing (`5/5` official microG Self-Check PASS), and all 6 bare-metal Carnot apps.
    ```bash
+   # Check your phone's exact Treble target (arm64_bvN vs a64_bvN) safely over USB first:
+   ./tools/check-device.sh
+
+   # Verify checksum, decompress, and flash via fastbootd:
    sha256sum -c carnot-kestrel-treble_arm64_bvN-vanilla.img.xz.sha256
    unxz -k carnot-kestrel-treble_arm64_bvN-vanilla.img.xz
    fastboot reboot fastboot
    fastboot flash system carnot-kestrel-treble_arm64_bvN-vanilla.img
    fastboot -w && fastboot reboot
    ```
-   See the complete device-check (`Treble Info`), bootloader unlock, `arm64_bvN` vs `a64_bvN`, microG, and recovery guide in [`packaging/gsi/FLASHING.md`](packaging/gsi/FLASHING.md). To build your own image (including `treble_a64_bvN` for 2 GB Go phones or `--variant=microg`), run `./packaging/gsi/build_gsi.sh` or `.github/workflows/build-gsi.yml`.
+   See the complete device-check (`Treble Info`), bootloader unlock, `arm64_bvN` vs `a64_bvN`, drop-in microG, and recovery guide in [`packaging/gsi/FLASHING.md`](packaging/gsi/FLASHING.md). To boot the standalone GSI + custom kernel locally on macOS/Linux in Android Emulator without touching your SDK images, run `./tools/boot-gsi-emulator.sh`.
 
-2. **Custom ARM64 Android 15 Kernel (`6.6.30-carnot-kestrel-4k+`, `34 MiB`):**
-   Download `carnot-android15-6.6.30-arm64-Image` and `.sha256` from [`v1.0.0-kestrel`](https://github.com/CarnotOS/kestrel/releases/tag/v1.0.0-kestrel). Live-booted on Android 15 ARM64 with all stock `goldfish_*` / `virtio_*` modules intact, built-in `CONFIG_ZRAM_MULTI_COMP=y` (`lz4` primary + `zstd` idle recompression -> `5.15x` live ZRAM ratio), `CONFIG_LRU_GEN=y`, lockless touch-to-uclamp boost (`80 ms` / `512`), and sequential read-once drop-behind.
+2. **Custom ARM64 Android 15 Kernel (`6.6.30-carnot-kestrel-4k+`, `34.5 MiB`):**
+   Download `carnot-android15-6.6.30-arm64-Image` and `.sha256` from [`v1.0.1-kestrel`](https://github.com/CarnotOS/kestrel/releases/tag/v1.0.1-kestrel). Live-booted on Android 15 ARM64 with all stock `goldfish_*` / `virtio_*` modules intact, built-in `CONFIG_ZRAM_MULTI_COMP=y` (`lz4` primary + `zstd` idle recompression -> `5.15x` live ZRAM ratio), `CONFIG_LRU_GEN=y`, lockless touch-to-uclamp boost (`80 ms` / `512`), and sequential read-once drop-behind.
 
 3. **Rooted phones (Magisk / KernelSU / APatch, ARM64 + ARM32):**
-   Download `carnot-kestrel-module.zip` (**107 KB**, containing dual-ABI `carnot-memd` v0.7 + all 6 bare-metal APKs) from [`v1.0.0-kestrel`](https://github.com/CarnotOS/kestrel/releases/tag/v1.0.0-kestrel) (or build locally with `./packaging/magisk-module/build_module.sh`) and flash it directly in Magisk or KernelSU. Survives every reboot with early boot MGLRU/ZRAM sysctls and persistent `carnot-memd` v0.7.
+   Download `carnot-kestrel-module.zip` (**107 KB**, containing dual-ABI `carnot-memd` v0.7 + all 6 bare-metal APKs) from [`v1.0.1-kestrel`](https://github.com/CarnotOS/kestrel/releases/tag/v1.0.1-kestrel) (or build locally with `./packaging/magisk-module/build_module.sh`) and flash it directly in Magisk or KernelSU. Survives every reboot with early boot MGLRU/ZRAM sysctls and persistent `carnot-memd` v0.7.
 
 4. **Any Android 10 to 15 phone (no root or unlocked bootloader required):**
    Enable USB Debugging, plug your phone into a computer, and run:
@@ -101,16 +107,19 @@ Apples-to-apples against untouched Stock Android 15 (both running with `com.goog
 - **Empirical Android 15 UI Physical DRAM Floor (`org.carnot.nativeshell`, pure C11 `ANativeActivity`, `36.3 KB` APK, 0 DEX, 0 Java Views):** **`4.72 MB`** compacted warm (`472 KB` `Private_Dirty`, `1.13 MB` `Pss_Anon`, **16.7x smaller** than Stock NexusLauncher) and **`12.13 MB`** active foreground (`0.52 MB` Dalvik heap, **6.5x smaller**).
 - **Clean 2.5 GB Reference (`carnot-kestrel-v06-2500m` vs `stock-android15`):** `1,687.8 MB` available RAM (**1.40x**), `859.0 MB` used RAM (**1.68x**), `48 ms` vs `97 ms` p99 (**2.02x**), `3.98x` ZRAM ratio.
 
-### 4. Compiled-from-Source Standalone GSI & Live-Booted Custom ARM64 Kernel (`v1.0.0`)
-- **Live-Booted Custom Kernel (`6.6.30-carnot-kestrel-4k+`, `34 MiB`, [`results/custom-kernel-boot-verified.txt`](results/custom-kernel-boot-verified.txt)):**
+### 4. Zero-Patch Live-Booted Standalone GSIs (`arm64_bvN` + `a64_bvN`), Official microG & Custom ARM64 Kernel (`v1.0.1`)
+- **Zero-Patch Standalone `treble_arm64_bvN` Live Boot (`results/v101-verification-proof.txt`, `results/gsi-v101-arm64-verified.json`):**
+  - Booted unmodified from PID 1 `init` on Pixel 3a (`1080x2220`) under **`getenforce=Enforcing`** with custom kernel `6.6.30-carnot-kestrel-4k+` (`25/25 PASS`, `carnot-memd` `30,912 B` ELF64 running natively in **`u:r:carnot_memd:s0`**, `/data/misc/carnot/status.txt` `0644` read live by `CarnotLauncher` & `CarnotSystemUI` with zero AVC denials, `ro.carnot.minimal_services=true` with zero SystemUI crashes).
+  - **Clean-Idle Standalone Vanilla RAM (2.5 GB):** `MemAvailable = 1,418.8 MB`, `Free RAM = 1,534.4 MB`, `Used RAM = 1,000.2 MB` (**-444.4 MB vs Stock Android 15**), `SystemUI = 39.64 MB` (`PrivDirty 1.09 MB`), `CarnotLauncher = 15.90 MB`, `CarnotIME = 8.11 MB`, `CarnotSystemUI = 5.36 MB`, `carnot-memd = 0.63 MB`, `GMS = 0 MB`.
+  - **Official microG `v0.3.19.252432` Drop-In Self-Check (`5/5 PASS`, zero extra permissions):** Verified `[x]` for `System spoofs signature`, `microG Services installed`, `microG Services has correct signature`, `microG Companion / Play Store installed`, and `microG Companion / Play Store has correct signature` (`com.google.android.gms` PhysDRAM = **`17.26 MB`**; non-microG apps verified strictly unspoofed).
+- **2 GB Go-Class `treble_a64_bvN` Standalone GSI (`results/gsi-v101-a64-verified.json`, `results/gsi-v101-erofs-a64.txt`):**
+  - **`937,304,064 B` (`893.9 MiB`)** raw EROFS `lz4hc,9` / **`571 MiB`** `.img.xz`, `25/25 PASS`, `carnot-memd` `20,112 B` ELF32 ARM with `security.selinux=u:object_r:carnot_memd_exec:s0`, `ro.carnot.profile=go_2gb` (`heapgrowthlimit=96m`, `heapsize=192m`, `hwui.texture_cache_size=16`), all 6 Carnot APKs, zero GMS bloat.
+- **Live-Booted Custom Kernel (`6.6.30-carnot-kestrel-4k+`, `34.5 MiB`, [`results/custom-kernel-boot-verified.txt`](results/custom-kernel-boot-verified.txt)):**
   - Booted cleanly to `sys.boot_completed=1` on Android 15 ARM64 with all stock `goldfish_*` and `virtio_*` modules loaded (`CONFIG_ZRAM=y`, `CONFIG_ZRAM_MULTI_COMP=y`, `CONFIG_LRU_GEN=y`, `CONFIG_EROFS_FS=y`, `carnot_touch_boost_ms=80`, `carnot_touch_uclamp_min=512`).
   - `carnot-memd` v0.7 auto-detected `zram_recomp_avail=1` and `touch_boost_avail=1`, lifting live `/sys/block/zram0/mm_stat` compression ratio from `3.63x` (pure LZ4) to **`4.45x`** under daemon ZSTD recompression and **`5.15x`** (`4.98x` effective: `683.2 MB` uncompressed in `137.3 MB` physical DRAM, saving `58.3 MB` physical RAM vs Stock Android 15's `3.35x`).
-- **Compiled-from-Source Standalone Android 15 Treble GSI (`treble_arm64_bvN`, [`results/gsi-build-verified.json`](results/gsi-build-verified.json), [`results/gsi-erofs-inspection.txt`](results/gsi-erofs-inspection.txt)):**
-  - Built from AOSP `android-15.0.0_r26` + TrebleDroid `android-15.0` with all 6 rebased CarnotOS patches (`0001..0006`), native `-Oz` ThinLTO `carnot-memd` (`30,656 B` AArch64), enforcing SELinux `carnot_memd.te`, and all 6 Carnot apps.
-  - **`1,254,744,064 B` (`1.17 GiB`)** raw EROFS `lz4hc,9` (`0xE0F5E1E2`, `dump.erofs OK`), **`778 MiB`** `.img.xz`, verified **`23/23 PASS`** by `verify_gsi_image.py` with zero GMS bloat.
 
 Full auditable progression, recursive optimization ledger, and A/B reports:
-- [`results/PROGRESSION.md`](results/PROGRESSION.md) · [`results/custom-kernel-boot-verified.txt`](results/custom-kernel-boot-verified.txt) · [`results/gsi-build-verified.json`](results/gsi-build-verified.json) · [`results/gsi-erofs-inspection.txt`](results/gsi-erofs-inspection.txt)
+- [`results/PROGRESSION.md`](results/PROGRESSION.md) · [`results/v101-verification-proof.txt`](results/v101-verification-proof.txt) · [`results/custom-kernel-boot-verified.txt`](results/custom-kernel-boot-verified.txt) · [`results/gsi-v101-arm64-verified.json`](results/gsi-v101-arm64-verified.json) · [`results/gsi-v101-a64-verified.json`](results/gsi-v101-a64-verified.json)
 - [`results/stage3-daily-driver-1500m.json`](results/stage3-daily-driver-1500m.json) · [`results/optimization_ledger.jsonl`](results/optimization_ledger.jsonl)
 - [`results/compare-v06-gms-1500m.md`](results/compare-v06-gms-1500m.md) · [`results/compare-v06-vanilla-1500m.md`](results/compare-v06-vanilla-1500m.md) · [`results/compare-v06-2500m.md`](results/compare-v06-2500m.md)
 
@@ -128,9 +137,9 @@ Full auditable progression, recursive optimization ledger, and A/B reports:
    - **Linux 6.12+ `sched_ext` Mobile eBPF Scheduler (`kernel/sched_ext/carnot_sched.bpf.c`):** 3-lane Interactive/Normal/Background DSQ with immediate `SCX_KICK_PREEMPT`, Cortex-A55 cache-sticky `prev_cpu` fast-path, and Binder priority inheritance (`SCX_API=612` & `613`).
    - **4 Kernel MM & Compute Patches (`kernel/patches/0001..0004`):** Low-RAM VM/MGLRU defaults, LZ4+ZSTD multi-comp defaults, lockless touch-to-uclamp fast-path, and sequential read-once drop-behind + `VM_EXEC` executable code protection.
 
-3. **Turnkey Project Treble GSI Pipeline & 6 CTS-Compliant AOSP Patches (`packaging/gsi/`, `aosp-patches/`)**
-   - Complete AOSP 15 Soong vendor overlay (`packaging/gsi/vendor_carnot/Android.bp`), enforcing least-privilege SELinux policy (`carnot_memd.te`, zero `permissive`/`dac_override`), `treble_arm64_bvN` + `treble_a64_bvN` (2 GB Go-class) targets, opt-in `microg` variant, post-build verifier (`verify_gsi_image.py`), flashing guide (`FLASHING.md`), and CI workflow (`.github/workflows/build-gsi.yml`).
-   - 6 surgical AOSP patches (`aosp-patches/0001..0006`): minimal `SystemServer`, zero-blur `SurfaceFlinger`, lean `SystemUI` config, Scudo 250 ms OS page release, ART CMC 0.78 heap utilization + startup profile layout, and CTS-compliant transparent `0.8x` compat render-buffer downscaling on 1080p+ budget displays.
+3. **Turnkey Project Treble GSI Pipeline & 7 CTS-Compliant AOSP Patches (`packaging/gsi/`, `aosp-patches/`)**
+   - Complete AOSP 15 Soong vendor overlay (`packaging/gsi/vendor_carnot/Android.bp`), enforcing least-privilege SELinux policy (`carnot_memd.te`, zero `permissive`/`dac_override`), `treble_arm64_bvN` + `treble_a64_bvN` (2 GB Go-class) targets, opt-in `microg` variant, post-build EROFS xattr verifier (`verify_gsi_image.py`), flashing guide (`FLASHING.md`), emulator/device tools (`tools/`), and CI workflow (`.github/workflows/build-gsi.yml`).
+   - 7 surgical AOSP patches (`aosp-patches/0001..0007`): minimal `SystemServer` (preserving `DreamManagerService`), zero-blur `SurfaceFlinger`, lean `SystemUI` config, Scudo 250 ms OS page release, ART CMC 0.78 heap utilization + startup profile layout, CTS-compliant transparent `0.8x` compat render-buffer downscaling on 1080p+ budget displays, and CTS-safe certificate-pinned microG signature spoofing.
 
 4. **7 Zero-Dependency Bare-Metal APKs (`shell/`, `apps/`)**
    - `CarnotLauncher` (`16.2 KB`, live `BroadcastReceiver` install detection + `[Panel]` shortcut), `CarnotIME` (`16.3 KB`), `CarnotSystemUI` (`20.2 KB`, Control Center + `NotificationListenerService`, 30 views vs 1,305 stock), `CarnotFiles` (`20.2 KB`), `CarnotClock` (`20.2 KB`), `CarnotCalc` (`16.2 KB`), and `CarnotNativeShell` (`36.3 KB` pure C11 `ANativeActivity`).
@@ -161,7 +170,8 @@ kestrel/
 │   ├── configs/                        # Bootable 6.6-emu GKI + 6.12-scx ARM64 kernel config fragments
 │   ├── patches/                        # 0001-0004 KMI-safe VM, ZRAM multi-comp, touch uclamp & drop-behind
 │   └── apply_patches.sh                # Resilient patch orchestrator + self-test
-├── aosp-patches/                       # 0001-0006 AOSP 15 SystemServer, SF, Scudo, ART CMC & compat-scale
+├── aosp-patches/                       # 0001-0007 AOSP 15 SystemServer, SF, Scudo, ART CMC, compat-scale & microG
+├── tools/                              # Non-destructive GSI emulator repacker/booter & read-only USB phone checker
 ├── packaging/
 │   ├── magisk-module/                  # 107 KB flashable Magisk/KernelSU module builder (dual-ABI + 6 APKs)
 │   ├── install-usb.sh                  # Non-root & rooted USB installer (--core-apps, --debloat)
@@ -204,7 +214,7 @@ python3 packaging/gsi/verify_gsi_image.py --check-overlay .
 | **Stage 1: Core Architecture** | `carnot-memd` (PSI + MGLRU + two-stage `MADV_COLD`/`MADV_PAGEOUT`), bare-metal Launcher & IME, constrained 1.5 GB & 2.5 GB benchmark suite | **Done & Verified** |
 | **Stage 2: Daily-Driver & Real-Phone Installer** | ARM64 + ARM32 (`armeabi-v7a`) binaries, Magisk/KernelSU module + USB installer + GitHub Actions CI | **Done & Verified** |
 | **Stage 3: Play-Compliant Compute, Core Apps, Kernel & Treble GSI (`v0.7`)** | `carnot-memd` v0.7 core isolation + GMS compaction + custom kernel auto-detection, 4 bare-metal apps (`CarnotSystemUI`, `CarnotFiles`, `CarnotClock`, `CarnotCalc`: 4.9x smaller suite), Linux 6.12+ `sched_ext`, KMI-safe Android 15 6.6 ARM64 kernel CI builder, and turnkey Project Treble GSI Soong/SELinux pipeline | **Done & Verified** |
-| **Stage 4: Downloadable Flashable GSI (`v1.0 Kestrel`)** | Compiled-from-source Android 15 Project Treble GSI (`1.17 GiB` raw EROFS / `778 MiB` `.img.xz`, `23/23` verified) + live-booted `6.6.30-carnot-kestrel-4k+` custom ARM64 kernel (`5.15x` live ZSTD ZRAM) published on GitHub Releases (`v1.0.0-kestrel`) | **Done & Verified** |
+| **Stage 4: Downloadable Flashable GSIs (`v1.0.1 Kestrel`)** | Zero-patch live-booted standalone Android 15 Project Treble GSIs (`treble_arm64_bvN` 778 MiB + `treble_a64_bvN` 571 MiB for 2 GB Go phones, both `25/25` verified under enforcing SELinux), `5/5` official microG Self-Check PASS, live-booted `6.6.30-carnot-kestrel-4k+` custom ARM64 kernel (`5.15x` live ZSTD ZRAM), and `tools/` emulator/device kit published on GitHub Releases (`v1.0.1-kestrel`) | **Done & Verified** |
 
 ---
 

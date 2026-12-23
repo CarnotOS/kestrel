@@ -191,6 +191,24 @@ def verify_erofs_memd_xattr(image_path: Path) -> Optional[Tuple[bool, str]]:
             continue
         combined = proc.stdout + "\n" + proc.stderr
         label = parse_erofs_xattr_selinux(combined)
+        if label is None:
+            # erofs-utils 1.7.x dump.erofs prints NID/Inode size/Xattr size without xattr values;
+            # read the inline EROFS xattr block directly from the image using the superblock meta_blkaddr.
+            m_nid = re.search(r"NID:\s*(\d+)", combined)
+            m_isz = re.search(r"Inode size:\s*(\d+)", combined)
+            m_xsz = re.search(r"Xattr size:\s*(\d+)", combined)
+            if m_nid and m_isz and m_xsz and int(m_xsz.group(1)) > 0:
+                with image_path.open("rb") as f:
+                    f.seek(1024)
+                    sb = f.read(64)
+                    blkszbits = sb[12]
+                    meta_blkaddr = struct.unpack("<I", sb[40:44])[0]
+                    xoff = (meta_blkaddr << blkszbits) + int(m_nid.group(1)) * 32 + int(m_isz.group(1))
+                    f.seek(xoff)
+                    xraw = f.read(int(m_xsz.group(1)))
+                m_lbl = re.search(rb"u:object_r:[A-Za-z0-9_]+:s0", xraw)
+                if m_lbl:
+                    label = m_lbl.group(0).decode("ascii")
         if label == "u:object_r:carnot_memd_exec:s0":
             return True, f"EROFS xattr OK: {candidate_path} -> {label}"
         return (

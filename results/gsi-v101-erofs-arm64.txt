@@ -1,0 +1,59 @@
+=== EROFS SUPERBLOCK (treble_arm64_bvN) ===
+Filesystem magic number:                      0xE0F5E1E2
+Filesystem blocks:                            266626
+Filesystem inode metadata start block:        0
+Filesystem shared xattr metadata start block: 0
+Filesystem root nid:                          72
+Filesystem compr_algs:                        lz4
+Filesystem sb_extslots:                       0
+Filesystem inode count:                       5031
+Filesystem created:                           Wed Dec 23 16:51:56 2026
+Filesystem features:                          sb_csum mtime xattr_filter 0padding compr_cfgs big_pcluster 
+Filesystem UUID:                              e2dc8b63-7ff2-573a-a63e-033595571a97
+=== CARNOT-MEMD INODE & KERNEL XATTR (treble_arm64_bvN) ===
+Path : /system/system_ext/bin/carnot-memd
+Size: 30912  On-disk size: 16384  regular file
+NID: 31486072   Links: 1   Layout: 3   Compression ratio: 53.00%
+Inode size: 64   Xattr size: 56
+Uid: 0   Gid: 2000  Access: 0755/rwxr-xr-x
+Timestamp: 2026-12-23 16:51:20.000000000
+
+ Ext:   logical offset   |  length :     physical offset    |  length
+   0:        0..   30912 |   30912 : 1009139712..1009156096 |   16384
+/system/system_ext/bin/carnot-memd: 1 extents found
+-rwxr-xr-x. 1 root 2000 u:object_r:carnot_memd_exec:s0 30912 Dec 23 16:51 /mnt/erofs_chk/system/system_ext/bin/carnot-memd
+kernel security.selinux: u:object_r:carnot_memd_exec:s0
+=== CARNOT FILES INSIDE EROFS (treble_arm64_bvN) ===
+  31486072    1  carnot-memd
+  31540224    1  carnot-memd.rc
+  24960632    2  CarnotIME
+  31482609    2  CarnotLauncher
+  31549938    2  CarnotSystemUI
+  19919863    2  CarnotCalc
+  19919872    2  CarnotClock
+  19919877    2  CarnotFiles
+=== SYSTEM_EXT BUILD.PROP (treble_arm64_bvN) ===
+ro.product.system_ext.name=carnot_treble_arm64_bvN
+ro.system_ext.build.fingerprint=CarnotOS/carnot_treble_arm64_bvN/tdgsi_arm64_ab:15/BP1A.250405.007/eng.ekansh:userdebug/test-keys
+ro.carnot.version=0.7
+ro.carnot.codename=Kestrel
+ro.carnot.minimal_services=true
+ro.carnot.memd.grace=4
+ro.carnot.memd.swappiness=160
+ro.carnot.memd.ttl_ms=1500
+ro.carnot.memd.gms_compliant=true
+ro.carnot.memd.compute_sched=true
+ro.carnot.scudo.release_interval_ms=250
+ro.carnot.compat_scale.enabled=true
+ro.carnot.compat_scale.factor=0.8
+ro.carnot.compat_scale.min_short_edge_px=1080
+ro.carnot.microg_sigspoof=true
+ro.config.low_ram=true
+ro.surface_flinger.supports_background_blur=0
+persist.sys.sf.disable_blurs=1
+ro.dalvik.vm.enable_uffd_gc=true
+dalvik.vm.heaptargetutilization=0.78
+ro.carnot.gsi.target=treble_arm64_bvN
+ro.carnot.gsi.arch=arm64
+ro.carnot.gsi.variant=vanilla
+ro.carnot.profile=arm64_standard

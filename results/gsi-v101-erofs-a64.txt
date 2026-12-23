@@ -1,0 +1,80 @@
+=== EROFS SUPERBLOCK (treble_a64_bvN) ===
+Filesystem magic number:                      0xE0F5E1E2
+Filesystem blocks:                            189835
+Filesystem inode metadata start block:        0
+Filesystem shared xattr metadata start block: 0
+Filesystem root nid:                          70
+Filesystem compr_algs:                        lz4
+Filesystem sb_extslots:                       0
+Filesystem inode count:                       4054
+Filesystem created:                           Wed Dec 23 18:04:31 2026
+Filesystem features:                          sb_csum mtime xattr_filter 0padding compr_cfgs big_pcluster 
+Filesystem UUID:                              a5b380cd-529d-5106-9953-ee6951a8daa1
+=== CARNOT-MEMD INODE & KERNEL XATTR (treble_a64_bvN) ===
+Path : /system/system_ext/bin/carnot-memd
+Size: 20112  On-disk size: 16384  regular file
+NID: 21658869   Links: 1   Layout: 3   Compression ratio: 81.46%
+Inode size: 64   Xattr size: 56
+Uid: 0   Gid: 2000  Access: 0755/rwxr-xr-x
+Timestamp: 2026-12-23 18:03:59.000000000
+
+ Ext:   logical offset   |  length :     physical offset    |  length
+   0:        0..   20112 |   20112 :  694640640.. 694657024 |   16384
+/system/system_ext/bin/carnot-memd: 1 extents found
+-rwxr-xr-x. 1 root 2000 u:object_r:carnot_memd_exec:s0 20112 Dec 23 18:03 /mnt/erofs_chk/system/system_ext/bin/carnot-memd
+kernel security.selinux: u:object_r:carnot_memd_exec:s0
+/mnt/erofs_chk/system/system_ext/bin/carnot-memd: ELF 32-bit LSB pie executable, ARM, EABI5 version 1 (SYSV), dynamically linked, interpreter /system/bin/linker, BuildID[md5/uuid]=c4588eaad9dedd68f381177a4d64eecc, stripped
+=== CARNOT FILES INSIDE EROFS (treble_a64_bvN) ===
+  21658869    1  carnot-memd
+  21712000    1  carnot-memd.rc
+  21658483    2  CarnotIME
+  21658488    2  CarnotLauncher
+  21721082    2  CarnotSystemUI
+  15072911    2  CarnotCalc
+  15072916    2  CarnotClock
+  15072921    2  CarnotFiles
+=== SYSTEM_EXT BUILD.PROP (treble_a64_bvN) ===
+ro.product.system_ext.name=carnot_treble_a64_bvN
+ro.system_ext.build.fingerprint=CarnotOS/carnot_treble_a64_bvN/tdgsi_a64_ab:15/BP1A.250405.007/eng.ekansh:userdebug/test-keys
+ro.carnot.version=0.7
+ro.carnot.codename=Kestrel
+ro.carnot.minimal_services=true
+ro.carnot.memd.grace=4
+ro.carnot.memd.swappiness=160
+ro.carnot.memd.ttl_ms=1500
+ro.carnot.memd.gms_compliant=true
+ro.carnot.memd.compute_sched=true
+ro.carnot.scudo.release_interval_ms=250
+ro.carnot.compat_scale.enabled=true
+ro.carnot.compat_scale.factor=0.8
+ro.carnot.compat_scale.min_short_edge_px=1080
+ro.carnot.microg_sigspoof=true
+ro.config.low_ram=true
+ro.surface_flinger.supports_background_blur=0
+persist.sys.sf.disable_blurs=1
+ro.dalvik.vm.enable_uffd_gc=true
+dalvik.vm.heapstartsize=6m
+# Removed by post_process_props.py because overridden by dalvik.vm.heapgrowthlimit=96m
+#dalvik.vm.heapgrowthlimit?=128m
+# Removed by post_process_props.py because overridden by dalvik.vm.heapsize=192m
+#dalvik.vm.heapsize?=256m
+dalvik.vm.heaptargetutilization=0.78
+dalvik.vm.heapminfree=512k
+dalvik.vm.heapmaxfree=4m
+# Removed by post_process_props.py because overridden by ro.hwui.texture_cache_size=16
+#ro.hwui.texture_cache_size?=24
+# Removed by post_process_props.py because overridden by ro.hwui.layer_cache_size=12
+#ro.hwui.layer_cache_size?=16
+ro.hwui.r_buffer_cache_size=4
+ro.hwui.path_cache_size=8
+ro.hwui.gradient_cache_size=1
+ro.hwui.drop_shadow_cache_size=2
+ro.hwui.texture_cache_flushrate=0.4
+ro.carnot.gsi.target=treble_a64_bvN
+ro.carnot.gsi.arch=a64
+ro.carnot.gsi.variant=vanilla
+ro.carnot.profile=go_2gb
+dalvik.vm.heapgrowthlimit=96m
+dalvik.vm.heapsize=192m
+ro.hwui.texture_cache_size=16
+ro.hwui.layer_cache_size=12
