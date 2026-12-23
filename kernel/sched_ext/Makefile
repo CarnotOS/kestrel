@@ -51,6 +51,7 @@ $(BPF_OBJ): $(BPF_SRC)
 
 syntax-check: $(BPF_SRC) include/carnot_scx_stub.h
 	$(CLANG) $(BPF_CFLAGS_COMMON) \
+		-ffreestanding -nostdinc \
 		-DCARNOT_BPF_SYNTAX_CHECK \
 		-I. \
 		-c $(BPF_SRC) -o $(BPF_OBJ).check

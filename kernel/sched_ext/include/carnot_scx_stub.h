@@ -11,18 +11,31 @@
 #ifndef _CARNOT_SCX_STUB_H
 #define _CARNOT_SCX_STUB_H
 
-#include <stdbool.h>
-#include <stddef.h>
-#include <stdint.h>
+/*
+ * Strictly freestanding definitions: zero dependency on host libc headers
+ * (<stdint.h>/<stddef.h>/<stdbool.h>) so `-target bpf -ffreestanding -nostdinc`
+ * compiles identically across Linux (Ubuntu/Debian/Alpine), macOS, and NDK.
+ */
+#if !defined(__cplusplus) && !defined(__bool_true_false_are_defined) && \
+    (!defined(__STDC_VERSION__) || __STDC_VERSION__ < 202311L)
+typedef _Bool bool;
+#define true  1
+#define false 0
+#define __bool_true_false_are_defined 1
+#endif
 
-typedef uint8_t  u8;
-typedef uint16_t u16;
-typedef uint32_t u32;
-typedef uint64_t u64;
-typedef int8_t   s8;
-typedef int16_t  s16;
-typedef int32_t  s32;
-typedef int64_t  s64;
+#ifndef NULL
+#define NULL ((void *)0)
+#endif
+
+typedef __UINT8_TYPE__  u8;
+typedef __UINT16_TYPE__ u16;
+typedef __UINT32_TYPE__ u32;
+typedef __UINT64_TYPE__ u64;
+typedef __INT8_TYPE__   s8;
+typedef __INT16_TYPE__  s16;
+typedef __INT32_TYPE__  s32;
+typedef __INT64_TYPE__  s64;
 
 #ifndef __always_inline
 #define __always_inline inline __attribute__((always_inline))
