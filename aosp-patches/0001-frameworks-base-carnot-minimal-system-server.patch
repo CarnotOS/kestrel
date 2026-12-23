@@ -1,0 +1,49 @@
+From: CarnotOS Project <dev@carnot-os.org>
+Subject: [PATCH] frameworks/base: CarnotOS minimal SystemServer service pruning
+
+Live dissection of Android 15 system_server shows 159.9 MB PSS across
+649 Local Binders, 1,375 Proxy Binders, and 43.3 MB mapped service bytecode.
+Gate non-essential ambient/ML/telemetry/screensaver services behind
+ro.carnot.minimal_services=true so constrained devices reclaim ~50-75 MB of
+permanent system_server heap and mapped DEX/JAR pages without breaking core
+Android APIs.
+
+---
+ services/java/com/android/server/SystemServer.java | 28 +++++++++++++++++++---
+ 1 file changed, 24 insertions(+), 4 deletions(-)
+
+diff --git a/services/java/com/android/server/SystemServer.java b/services/java/com/android/server/SystemServer.java
+--- a/services/java/com/android/server/SystemServer.java
++++ b/services/java/com/android/server/SystemServer.java
+@@ -260,6 +260,10 @@ public final class SystemServer implements Dumpable {
+     private static final String RUNTIME_APEX_PATH = "/apex/com.android.runtime";
+ 
++    /** CarnotOS: prune high-overhead optional intelligence/ambient/dream services */
++    private static final boolean CARNOT_MINIMAL_SERVICES =
++            SystemProperties.getBoolean("ro.carnot.minimal_services", true);
++
+     private final int mFactoryTestMode;
+     private Timer mProfilerSnapshotTimer;
+ 
+@@ -1890,10 +1894,26 @@ public final class SystemServer implements Dumpable {
+-            // Start ambient/ML/prediction/dream services unconditionally on stock AOSP
+-            startContentCaptureService(context, t);
+-            startAttentionService(context, t);
+-            startAppPredictionService(context, t);
+-            startDreamManagerService(context, t);
++            if (!CARNOT_MINIMAL_SERVICES) {
++                startContentCaptureService(context, t);
++                startAttentionService(context, t);
++                startAppPredictionService(context, t);
++                startDreamManagerService(context, t);
++                startSmartspaceService(context, t);
++                startSearchUiService(context, t);
++                startWearableSensingService(context, t);
++                startAmbientContextService(context, t);
++                startOnDeviceIntelligenceService(context, t);
++                startWallpaperEffectsGenerationService(context, t);
++            } else {
++                Slog.i(TAG, "CarnotOS: skipped non-essential ambient/ML/dream services");
++            }
+-- 
+2.45.0

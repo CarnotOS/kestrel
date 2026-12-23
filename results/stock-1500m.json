@@ -1,0 +1,654 @@
+{
+  "meta": {
+    "label": "stock-1500m",
+    "timestamp_utc": "2026-12-23T07:09:08.594498+00:00",
+    "kernel": "Linux localhost 6.6.30-android15-8-gdd9c02ccfe27-ab11987101-4k #1 SMP PREEMPT Tue Jun 18 20:50:32 UTC 2024 aarch64 Toybox",
+    "android_release": "15",
+    "build_fingerprint": "google/sdk_gphone64_arm64/emu64a:15/AE3A.240806.043/12960925:userdebug/dev-keys",
+    "low_ram_prop": "",
+    "cpus": "2",
+    "wm_size": "Physical size: 720x1600",
+    "default_launcher": "Launcher: ComponentInfo{com.google.android.apps.nexuslauncher/com.google.android.apps.nexuslauncher.NexusLauncherActivity}\nSuccess",
+    "default_ime": "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME",
+    "sysctls": {
+      "swappiness": "60",
+      "page_cluster": "0",
+      "vfs_cache_pressure": "100",
+      "lru_gen_enabled": "0x0001",
+      "lru_gen_min_ttl_ms": "0"
+    }
+  },
+  "idle": {
+    "proc_meminfo_mb": {
+      "MemTotal": 2472.89,
+      "MemFree": 86.55,
+      "MemAvailable": 368.09,
+      "Cached": 447.27,
+      "Slab": 174.22,
+      "SReclaimable": 36.4,
+      "SUnreclaim": 137.82,
+      "PageTables": 70.37,
+      "SwapTotal": 1854.66,
+      "SwapUsed": 643.5
+    },
+    "dumpsys_meminfo": {
+      "summary_mb": {
+        "total_ram_mb": 2472.89,
+        "free_ram_mb": 760.37,
+        "used_ram_mb": 2158.22,
+        "lost_ram_mb": 18.41,
+        "zram_phys_mb": 210.97
+      },
+      "categories_mb": {
+        "Unknown": 965.21,
+        ".apk mmap": 256.97,
+        "Dalvik": 199.25,
+        "Native": 119.41,
+        "Dalvik Other": 83.95,
+        ".jar mmap": 48.22,
+        ".so mmap": 36.67,
+        ".art mmap": 25.97,
+        "Other mmap": 20.81,
+        ".dex mmap": 15.36,
+        ".oat mmap": 10.13,
+        "Stack": 9.49,
+        ".ttf mmap": 1.24,
+        "Ashmem": 0.28,
+        "Other dev": 0.19,
+        "Cursor": 0.0,
+        "Gfx dev": 0.0,
+        "EGL mtrack": 0.0,
+        "GL mtrack": 0.0,
+        "Other mtrack": 0.0
+      },
+      "process_count": 116,
+      "key_resident_mb": {
+        "system_server": 134.5,
+        "systemui": 84.88,
+        "launcher": 70.75,
+        "ime_keyboard": 56.3,
+        "gms_total": 169.58,
+        "surfaceflinger": 22.14,
+        "kestrel_memd": 0.0,
+        "webview_chrome": 18.1
+      },
+      "top_processes": [
+        {
+          "name": "mem_balloon",
+          "pid": 5210,
+          "pss_mb": 950.6
+        },
+        {
+          "name": "com.google.android.googlequicksearchbox:search",
+          "pid": 1482,
+          "pss_mb": 135.35
+        },
+        {
+          "name": "system",
+          "pid": 541,
+          "pss_mb": 134.5
+        },
+        {
+          "name": "com.google.android.apps.messaging",
+          "pid": 4495,
+          "pss_mb": 92.61
+        },
+        {
+          "name": "com.android.systemui",
+          "pid": 869,
+          "pss_mb": 84.88
+        },
+        {
+          "name": "com.google.android.gms.persistent",
+          "pid": 1136,
+          "pss_mb": 74.32
+        },
+        {
+          "name": "com.google.android.apps.nexuslauncher",
+          "pid": 1153,
+          "pss_mb": 70.75
+        },
+        {
+          "name": "com.google.android.googlequicksearchbox:interactor",
+          "pid": 1422,
+          "pss_mb": 58.94
+        },
+        {
+          "name": "com.google.android.inputmethod.latin",
+          "pid": 1289,
+          "pss_mb": 56.3
+        },
+        {
+          "name": "com.google.android.tts",
+          "pid": 2022,
+          "pss_mb": 51.23
+        },
+        {
+          "name": "com.google.android.dialer",
+          "pid": 4356,
+          "pss_mb": 50.2
+        },
+        {
+          "name": "com.google.android.gms",
+          "pid": 1472,
+          "pss_mb": 49.33
+        },
+        {
+          "name": "com.google.android.as",
+          "pid": 1393,
+          "pss_mb": 43.39
+        },
+        {
+          "name": "com.google.android.contacts",
+          "pid": 4331,
+          "pss_mb": 39.62
+        },
+        {
+          "name": "com.android.settings",
+          "pid": 4245,
+          "pss_mb": 33.98
+        },
+        {
+          "name": "com.google.android.apps.wellbeing",
+          "pid": 1322,
+          "pss_mb": 29.96
+        },
+        {
+          "name": "com.google.android.calendar",
+          "pid": 4821,
+          "pss_mb": 29.11
+        },
+        {
+          "name": "com.google.android.deskclock",
+          "pid": 4970,
+          "pss_mb": 28.64
+        },
+        {
+          "name": "com.google.android.gms.unstable",
+          "pid": 2011,
+          "pss_mb": 28.18
+        },
+        {
+          "name": "com.android.phone",
+          "pid": 1023,
+          "pss_mb": 23.78
+        },
+        {
+          "name": "surfaceflinger",
+          "pid": 411,
+          "pss_mb": 22.14
+        },
+        {
+          "name": "com.google.android.gms.ui",
+          "pid": 3159,
+          "pss_mb": 17.75
+        },
+        {
+          "name": "com.google.android.apps.messaging:rcs",
+          "pid": 4483,
+          "pss_mb": 17.39
+        },
+        {
+          "name": "com.google.android.permissioncontroller",
+          "pid": 870,
+          "pss_mb": 15.49
+        },
+        {
+          "name": "com.google.android.apps.safetyhub",
+          "pid": 3137,
+          "pss_mb": 14.7
+        }
+      ]
+    },
+    "zram": {
+      "comp_algorithm": "lzo lzo-rle [lz4] zstd",
+      "recomp_algorithm": "",
+      "disksize_mb": 1854.7,
+      "orig_data_mb": 686.04,
+      "compr_data_mb": 204.61,
+      "mem_used_total_mb": 211.34,
+      "compression_ratio": 3.35,
+      "same_pages": 13592
+    },
+    "psi": {
+      "memory": {
+        "some": {
+          "avg10": 3.22,
+          "avg60": 1.18,
+          "avg300": 1.32,
+          "total": 8482763
+        },
+        "full": {
+          "avg10": 2.33,
+          "avg60": 0.68,
+          "avg300": 0.45,
+          "total": 3022652
+        }
+      },
+      "cpu": {
+        "some": {
+          "avg10": 5.14,
+          "avg60": 7.16,
+          "avg300": 9.78,
+          "total": 56372239
+        },
+        "full": {
+          "avg10": 0.0,
+          "avg60": 0.0,
+          "avg300": 0.0,
+          "total": 0
+        }
+      },
+      "io": {
+        "some": {
+          "avg10": 1.45,
+          "avg60": 1.02,
+          "avg300": 2.45,
+          "total": 16318565
+        },
+        "full": {
+          "avg10": 0.71,
+          "avg60": 0.35,
+          "avg300": 0.57,
+          "total": 4052293
+        }
+      }
+    },
+    "frozen_cgroups": 0,
+    "kestrel_memd_status": ""
+  },
+  "workload": {
+    "apps_tested": 6,
+    "avg_cold_launch_ms": 299.7,
+    "avg_resume_ms": 92.5,
+    "apps_survived_warm": 6,
+    "survival_rate_pct": 100.0,
+    "total_frames": 788,
+    "janky_frames": 30,
+    "aggregate_jank_pct": 3.81,
+    "max_p95_ms": 61,
+    "max_p99_ms": 97,
+    "home_dispatch_ms": 31.6,
+    "launch_details": [
+      {
+        "label": "settings",
+        "package": "com.android.settings",
+        "cold_launch_ms": 378,
+        "pid_after_launch": 5373,
+        "gfxinfo": {
+          "total_frames": 146,
+          "janky_frames": 4,
+          "jank_pct": 2.74,
+          "p50_ms": 16,
+          "p90_ms": 17,
+          "p95_ms": 17,
+          "p99_ms": 69
+        }
+      },
+      {
+        "label": "google_contacts",
+        "package": "com.google.android.contacts",
+        "cold_launch_ms": 262,
+        "pid_after_launch": 5444,
+        "gfxinfo": {
+          "total_frames": 224,
+          "janky_frames": 3,
+          "jank_pct": 1.34,
+          "p50_ms": 19,
+          "p90_ms": 21,
+          "p95_ms": 22,
+          "p99_ms": 65
+        }
+      },
+      {
+        "label": "google_dialer",
+        "package": "com.google.android.dialer",
+        "cold_launch_ms": 366,
+        "pid_after_launch": 5667,
+        "gfxinfo": {
+          "total_frames": 222,
+          "janky_frames": 5,
+          "jank_pct": 2.25,
+          "p50_ms": 16,
+          "p90_ms": 17,
+          "p95_ms": 19,
+          "p99_ms": 48
+        }
+      },
+      {
+        "label": "google_messaging",
+        "package": "com.google.android.apps.messaging",
+        "cold_launch_ms": 299,
+        "pid_after_launch": 5555,
+        "gfxinfo": {
+          "total_frames": 26,
+          "janky_frames": 4,
+          "jank_pct": 15.38,
+          "p50_ms": 16,
+          "p90_ms": 48,
+          "p95_ms": 61,
+          "p99_ms": 97
+        }
+      },
+      {
+        "label": "google_calendar",
+        "package": "com.google.android.calendar",
+        "cold_launch_ms": 261,
+        "pid_after_launch": 5841,
+        "gfxinfo": {
+          "total_frames": 51,
+          "janky_frames": 6,
+          "jank_pct": 11.76,
+          "p50_ms": 17,
+          "p90_ms": 21,
+          "p95_ms": 25,
+          "p99_ms": 48
+        }
+      },
+      {
+        "label": "google_deskclock",
+        "package": "com.google.android.deskclock",
+        "cold_launch_ms": 232,
+        "pid_after_launch": 5985,
+        "gfxinfo": {
+          "total_frames": 119,
+          "janky_frames": 8,
+          "jank_pct": 6.72,
+          "p50_ms": 16,
+          "p90_ms": 19,
+          "p95_ms": 32,
+          "p99_ms": 65
+        }
+      }
+    ],
+    "survival_details": [
+      {
+        "package": "com.android.settings",
+        "initial_pid": 5373,
+        "pid_before_resume": 5373,
+        "pid_after_resume": 5373,
+        "survived_warm": true,
+        "resume_ms": 113
+      },
+      {
+        "package": "com.google.android.contacts",
+        "initial_pid": 5444,
+        "pid_before_resume": 5444,
+        "pid_after_resume": 5444,
+        "survived_warm": true,
+        "resume_ms": 62
+      },
+      {
+        "package": "com.google.android.dialer",
+        "initial_pid": 5667,
+        "pid_before_resume": 5667,
+        "pid_after_resume": 5667,
+        "survived_warm": true,
+        "resume_ms": 188
+      },
+      {
+        "package": "com.google.android.apps.messaging",
+        "initial_pid": 5555,
+        "pid_before_resume": 5555,
+        "pid_after_resume": 5555,
+        "survived_warm": true,
+        "resume_ms": 69
+      },
+      {
+        "package": "com.google.android.calendar",
+        "initial_pid": 5841,
+        "pid_before_resume": 5841,
+        "pid_after_resume": 5841,
+        "survived_warm": true,
+        "resume_ms": 70
+      },
+      {
+        "package": "com.google.android.deskclock",
+        "initial_pid": 5985,
+        "pid_before_resume": 5985,
+        "pid_after_resume": 5985,
+        "survived_warm": true,
+        "resume_ms": 53
+      }
+    ]
+  },
+  "post_stress": {
+    "proc_meminfo_mb": {
+      "MemTotal": 2472.89,
+      "MemFree": 99.77,
+      "MemAvailable": 404.75,
+      "Cached": 468.94,
+      "Slab": 167.29,
+      "SReclaimable": 36.45,
+      "SUnreclaim": 130.84,
+      "PageTables": 68.17,
+      "SwapTotal": 1854.66,
+      "SwapUsed": 642.5
+    },
+    "dumpsys_meminfo": {
+      "summary_mb": {
+        "total_ram_mb": 2472.89,
+        "free_ram_mb": 608.9,
+        "used_ram_mb": 2283.22,
+        "lost_ram_mb": 17.4,
+        "zram_phys_mb": 186.89
+      },
+      "categories_mb": {
+        "Unknown": 979.83,
+        ".apk mmap": 249.62,
+        "Dalvik": 157.97,
+        "Native": 137.39,
+        "Dalvik Other": 76.32,
+        ".jar mmap": 58.76,
+        ".so mmap": 40.05,
+        ".art mmap": 30.74,
+        "Other mmap": 21.87,
+        ".dex mmap": 15.88,
+        "Stack": 12.22,
+        ".oat mmap": 11.99,
+        ".ttf mmap": 1.22,
+        "Ashmem": 0.42,
+        "Other dev": 0.25,
+        "Cursor": 0.0,
+        "Gfx dev": 0.0,
+        "EGL mtrack": 0.0,
+        "GL mtrack": 0.0,
+        "Other mtrack": 0.0
+      },
+      "process_count": 114,
+      "key_resident_mb": {
+        "system_server": 166.09,
+        "systemui": 80.93,
+        "launcher": 42.42,
+        "ime_keyboard": 52.03,
+        "gms_total": 160.3,
+        "surfaceflinger": 20.5,
+        "kestrel_memd": 0.0,
+        "webview_chrome": 9.31
+      },
+      "top_processes": [
+        {
+          "name": "mem_balloon",
+          "pid": 5210,
+          "pss_mb": 950.53
+        },
+        {
+          "name": "system",
+          "pid": 541,
+          "pss_mb": 166.09
+        },
+        {
+          "name": "com.google.android.googlequicksearchbox:search",
+          "pid": 1482,
+          "pss_mb": 103.96
+        },
+        {
+          "name": "com.google.android.apps.messaging",
+          "pid": 5555,
+          "pss_mb": 86.61
+        },
+        {
+          "name": "com.android.systemui",
+          "pid": 869,
+          "pss_mb": 80.93
+        },
+        {
+          "name": "com.google.android.gms.persistent",
+          "pid": 1136,
+          "pss_mb": 61.56
+        },
+        {
+          "name": "com.google.android.dialer",
+          "pid": 5667,
+          "pss_mb": 57.97
+        },
+        {
+          "name": "com.google.android.contacts",
+          "pid": 5444,
+          "pss_mb": 54.84
+        },
+        {
+          "name": "com.google.android.inputmethod.latin",
+          "pid": 1289,
+          "pss_mb": 52.03
+        },
+        {
+          "name": "com.google.android.gms",
+          "pid": 1472,
+          "pss_mb": 51.8
+        },
+        {
+          "name": "com.google.android.tts",
+          "pid": 2022,
+          "pss_mb": 49.51
+        },
+        {
+          "name": "com.google.android.googlequicksearchbox:interactor",
+          "pid": 1422,
+          "pss_mb": 47.58
+        },
+        {
+          "name": "com.android.settings",
+          "pid": 5373,
+          "pss_mb": 44.51
+        },
+        {
+          "name": "com.google.android.calendar",
+          "pid": 5841,
+          "pss_mb": 44.48
+        },
+        {
+          "name": "com.google.android.as",
+          "pid": 1393,
+          "pss_mb": 43.23
+        },
+        {
+          "name": "com.google.android.apps.nexuslauncher",
+          "pid": 1153,
+          "pss_mb": 42.42
+        },
+        {
+          "name": "com.google.android.deskclock",
+          "pid": 5985,
+          "pss_mb": 40.59
+        },
+        {
+          "name": "com.google.android.gms.unstable",
+          "pid": 2011,
+          "pss_mb": 31.09
+        },
+        {
+          "name": "com.google.android.apps.wellbeing",
+          "pid": 1322,
+          "pss_mb": 30.18
+        },
+        {
+          "name": "com.google.android.apps.messaging:rcs",
+          "pid": 5539,
+          "pss_mb": 25.85
+        },
+        {
+          "name": "com.android.phone",
+          "pid": 1023,
+          "pss_mb": 25.52
+        },
+        {
+          "name": "surfaceflinger",
+          "pid": 411,
+          "pss_mb": 20.5
+        },
+        {
+          "name": "com.google.android.permissioncontroller",
+          "pid": 870,
+          "pss_mb": 17.84
+        },
+        {
+          "name": "com.google.android.settings.intelligence",
+          "pid": 3601,
+          "pss_mb": 17.18
+        },
+        {
+          "name": "com.google.android.gms.ui",
+          "pid": 3159,
+          "pss_mb": 15.85
+        }
+      ]
+    },
+    "zram": {
+      "comp_algorithm": "lzo lzo-rle [lz4] zstd",
+      "recomp_algorithm": "",
+      "disksize_mb": 1854.7,
+      "orig_data_mb": 641.72,
+      "compr_data_mb": 181.55,
+      "mem_used_total_mb": 186.89,
+      "compression_ratio": 3.53,
+      "same_pages": 19156
+    },
+    "psi": {
+      "memory": {
+        "some": {
+          "avg10": 2.33,
+          "avg60": 2.31,
+          "avg300": 1.63,
+          "total": 10001150
+        },
+        "full": {
+          "avg10": 1.08,
+          "avg60": 1.15,
+          "avg300": 0.61,
+          "total": 3798108
+        }
+      },
+      "cpu": {
+        "some": {
+          "avg10": 13.77,
+          "avg60": 11.68,
+          "avg300": 10.7,
+          "total": 63097336
+        },
+        "full": {
+          "avg10": 0.0,
+          "avg60": 0.0,
+          "avg300": 0.0,
+          "total": 0
+        }
+      },
+      "io": {
+        "some": {
+          "avg10": 1.43,
+          "avg60": 1.57,
+          "avg300": 2.44,
+          "total": 17348108
+        },
+        "full": {
+          "avg10": 0.17,
+          "avg60": 0.35,
+          "avg300": 0.55,
+          "total": 4397486
+        }
+      }
+    },
+    "frozen_cgroups": 0,
+    "kestrel_memd_status": ""
+  }
+}

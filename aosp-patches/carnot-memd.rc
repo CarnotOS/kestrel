@@ -1,0 +1,12 @@
+# CarnotOS 0.1 "Kestrel" — Android Init Service for carnot-memd
+# Install to: /system_ext/etc/init/carnot-memd.rc
+
+service carnot-memd /system_ext/bin/carnot-memd --grace 5
+    class late_start
+    user root
+    group root system readproc
+    capabilities SYS_NICE SYS_PTRACE DAC_OVERRIDE
+    oom_score_adjust -1000
+    priority -10
+    writepid /dev/cpuset/system-background/tasks
+    critical

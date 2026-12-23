@@ -1,0 +1,10 @@
+.avd/
+kernel/src/
+kernel/out/
+shell/*/build/
+shell/*.keystore
+daemons/carnot-memd/carnot-memd
+bench/mem_balloon
+*.pyc
+__pycache__/
+.DS_Store

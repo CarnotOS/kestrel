@@ -1,0 +1,26 @@
+From: CarnotOS Project <dev@carnot-os.org>
+Subject: [PATCH] frameworks/native: disable RenderEngine background blurs on CarnotOS
+
+Multi-pass Kawase/Gaussian blurs in SurfaceFlinger/RenderEngine consume
+significant GPU fill-rate and DMA-BUF offscreen buffers on entry-level GPUs
+(Mali-G52, Adreno 610, PowerVR). Enforce zero-blur composition by default
+when persist.sys.sf.disable_blurs=1 or ro.carnot.version is set.
+
+---
+ services/surfaceflinger/SurfaceFlinger.cpp | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/services/surfaceflinger/SurfaceFlinger.cpp b/services/surfaceflinger/SurfaceFlinger.cpp
+--- a/services/surfaceflinger/SurfaceFlinger.cpp
++++ b/services/surfaceflinger/SurfaceFlinger.cpp
+@@ -512,7 +512,13 @@ SurfaceFlinger::SurfaceFlinger(Factory& factory) : SurfaceFlinger(factory, SkipI
+     mSupportsBlur = base::GetBoolProperty("ro.surface_flinger.supports_background_blur", false) &&
+-            !base::GetBoolProperty("persist.sys.sf.disable_blurs", false);
++            !base::GetBoolProperty("persist.sys.sf.disable_blurs", false) &&
++            base::GetProperty("ro.carnot.version", "").empty();
++
++    if (!mSupportsBlur) {
++        ALOGI("CarnotOS: SurfaceFlinger background blur pipeline disabled");
++    }
+-- 
+2.45.0

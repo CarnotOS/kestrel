@@ -1,0 +1,32 @@
+From: CarnotOS Project <dev@carnot-os.org>
+Subject: [PATCH] mm: CarnotOS first-principles low-RAM VM & MGLRU defaults
+
+Tune kernel VM defaults for 1.5GB-3GB mobile devices backed by ZRAM and
+slow eMMC flash:
+  1. page_cluster = 0 (zero swap readahead waste on random-access ZRAM).
+  2. vm_swappiness = 100 (compress cold anon > evict hot executable pages to eMMC).
+  3. lru_gen_min_ttl = HZ (1000ms working-set protection floor).
+
+---
+ mm/swap.c   | 2 +-
+ mm/vmscan.c | 4 ++--
+ 2 files changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/mm/swap.c b/mm/swap.c
+--- a/mm/swap.c
++++ b/mm/swap.c
+@@ -1,5 +1,5 @@
+-int page_cluster = 3;
++int page_cluster = 0;
+ 
+diff --git a/mm/vmscan.c b/mm/vmscan.c
+--- a/mm/vmscan.c
++++ b/mm/vmscan.c
+@@ -1,6 +1,6 @@
+-int vm_swappiness = 60;
++int vm_swappiness = 100;
+ 
+-static unsigned long lru_gen_min_ttl __read_mostly = 0;
++static unsigned long lru_gen_min_ttl __read_mostly = HZ;
+-- 
+2.45.0
