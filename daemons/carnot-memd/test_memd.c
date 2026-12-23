@@ -182,13 +182,20 @@ static void test_status_path_and_permissions(void) {
     /* 1. Default status path must preserve Magisk/overlay/bench backward compatibility */
     assert(strcmp(g_status_path, "/data/local/tmp/carnot_memd_status.txt") == 0);
 
-    /* 2. CLI parsing: --status-path <path> */
+    /* 2. CLI parsing: --status-path <path> + standard runtime flags */
     char *argv_split[] = {
-        "carnot-memd", "--status-path", "/data/misc/carnot/status.txt", "--dry-run-self-test"
+        "carnot-memd", "--status-path", "/data/misc/carnot/status.txt",
+        "--grace", "4", "--swappiness", "160", "--ttl-ms", "1500",
+        "--pageout-oom", "500", "--gms-compliant", "--compute-sched",
+        "--dry-run-self-test"
     };
-    parse_cli_args(4, argv_split, &dry_run);
+    parse_cli_args(14, argv_split, &dry_run);
     assert(dry_run);
     assert(strcmp(g_status_path, "/data/misc/carnot/status.txt") == 0);
+    assert(g_grace_seconds == 4 && g_swappiness == 160 && g_mglru_ttl_ms == 1500);
+    assert(g_pageout_oom_min == 500 && g_gms_compliant == 1 && g_compute_sched_enabled == 1);
+    assert(g_compact_tier0_enabled == 1 && g_cgroup_throttle == 1);
+    assert(g_force_freeze == 0 && g_verbose == 0);
     assert(run_builtin_self_tests() == 0);
 
     /* 3. CLI parsing: --status-path=<path> */

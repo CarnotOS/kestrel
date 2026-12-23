@@ -43,14 +43,9 @@
 #define DEFAULT_STATUS_PATH "/data/local/tmp/carnot_memd_status.txt"
 #define STATUS_PATH_MAX     256
 
-/* Policy knobs (overridable via CLI for recursive auto-tuning) */
-static int g_cool_oom_min          = 200;
+/* CLI-configurable policy knobs */
 static int g_pageout_oom_min       = 500;
 static int g_grace_seconds         = 4;
-static int g_reage_interval        = 35;
-static int g_tier0_compact_sec     = 45;
-static int g_zram_compact_sec      = 40;
-static int g_zram_recomp_sec       = 60;
 static int g_swappiness            = 160;  /* Linux 5.8+ supports 0-200 for ZRAM */
 static int g_mglru_ttl_ms          = 1500; /* 1.5s working-set protection floor */
 static int g_compact_tier0_enabled = 1;    /* Compress cold anon heap of SystemUI/system services */
@@ -402,6 +397,13 @@ enum {
     TIER_0,
     TIER_GMS
 };
+
+/* Internal cadence & threshold defaults (daemon runtime only) */
+static int g_cool_oom_min      = 200;
+static int g_reage_interval    = 35;
+static int g_tier0_compact_sec = 45;
+static int g_zram_compact_sec  = 40;
+static int g_zram_recomp_sec   = 60;
 
 static volatile sig_atomic_t g_running     = 1;
 static volatile sig_atomic_t g_force_sweep = 0;
