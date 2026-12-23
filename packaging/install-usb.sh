@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# CarnotOS Kestrel v0.6 - Real-Phone USB Installer (Works on BOTH non-root & rooted Android 10-15 phones!)
+# CarnotOS Kestrel v0.7 - Real-Phone USB Installer (Works on BOTH non-root & rooted Android 10-15 phones!)
 #
 # Non-root mode (works on locked-bootloader budget phones):
 #   - Installs CarnotLauncher (16 KB) & CarnotIME (16 KB)
+#   - Optional --core-apps: also installs CarnotFiles, CarnotClock, CarnotCalc & CarnotSystemUI (~16-20 KB each)
 #   - Activates Carnot Keyboard & sets default Home Launcher
 #   - Disables real-time compositor blurs & trims sluggish animations
 #   - Optionally trims safe non-essential preinstalled bloat (--debloat)
 #
 # Root mode (auto-detected via `adb root` or `su`):
-#   - Also pushes ABI-matched carnot-memd v0.6 (arm64-v8a or armeabi-v7a)
+#   - Also pushes ABI-matched carnot-memd v0.7 (arm64-v8a or armeabi-v7a)
 #   - Applies kernel MGLRU + ZRAM + PSI + Play-compliant GMS compaction + FG core isolation
 set -euo pipefail
 
@@ -16,11 +17,13 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 ADB="${ADB:-$(command -v adb || echo "$HOME/Library/Android/sdk/platform-tools/adb")}"
 DEBLOAT=0
+CORE_APPS=0
 SERIAL_ARGS=()
 
 for arg in "$@"; do
     case "$arg" in
         --debloat) DEBLOAT=1 ;;
+        --core-apps|--with-core-apps) CORE_APPS=1 ;;
         --serial=*) SERIAL_ARGS=(-s "${arg#--serial=}") ;;
     esac
 done
@@ -42,6 +45,22 @@ echo "[carnot-usb] Detected: ${MODEL} | Android API ${SDK} | ABI=${ABI} | RAM=${
 echo "[carnot-usb] Installing Carnot Launcher & Carnot Keyboard..."
 adb_run install -r "${REPO_DIR}/shell/carnot-launcher/build/carnot-launcher.apk"
 adb_run install -r "${REPO_DIR}/shell/carnot-ime/build/carnot-ime.apk"
+
+# 1b. Optional Stage 3 Carnot Core Apps suite (--core-apps)
+if [ "${CORE_APPS}" = "1" ]; then
+    echo "[carnot-usb] Installing optional Carnot Core Apps suite (Files, Clock, Calc, SystemUI)..."
+    for apk in \
+        "${REPO_DIR}/apps/carnot-files/build/carnot-files.apk" \
+        "${REPO_DIR}/apps/carnot-clock/build/carnot-clock.apk" \
+        "${REPO_DIR}/apps/carnot-calc/build/carnot-calc.apk" \
+        "${REPO_DIR}/apps/carnot-sysui/build/carnot-sysui.apk"; do
+        if [ -f "${apk}" ]; then
+            adb_run install -r "${apk}"
+        fi
+    done
+    adb_run shell "appops set org.carnot.files MANAGE_EXTERNAL_STORAGE allow >/dev/null 2>&1 || true"
+    adb_run shell "cmd notification allow_listener org.carnot.sysui/org.carnot.sysui.CarnotNotificationListener >/dev/null 2>&1 || true"
+fi
 
 echo "[carnot-usb] Activating Carnot Keyboard & compositor optimizations..."
 adb_run shell "ime enable org.carnot.ime/.CarnotImeService" || true

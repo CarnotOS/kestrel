@@ -1,0 +1,88 @@
+# CarnotOS 0.7 "Kestrel" - Bootable Android 15 (android15-6.6) ARM64 GKI + Emulator Fragment
+# Target: Android Common Kernel android15-6.6 (GKI 6.6 + Ranchu/Goldfish Emulator 37)
+#
+# KMI Compatibility Contract:
+#   Android 15 emulator ramdisk.img and vendor.img load prebuilt out-of-tree
+#   modules (goldfish_pipe.ko, goldfish_address_space.ko, goldfish_sync.ko,
+#   virtio_blk.ko, virtio_gpu.ko, virtio_input.ko, system_heap.ko) built
+#   against 6.6.30-android15-8 with vermagic:
+#     "SMP preempt mod_unload modversions aarch64"
+#   This fragment keeps gki_defconfig's KMI-sensitive layout options intact
+#   (CONFIG_MODVERSIONS, CONFIG_CFI_CLANG, CONFIG_SHADOW_CALL_STACK,
+#   CONFIG_DEBUG_FS, CONFIG_SCHED_DEBUG, CONFIG_DEBUG_INFO_BTF,
+#   CONFIG_ARM64_4K_PAGES, CONFIG_HZ_250) while compiling CarnotOS memory &
+#   ZRAM multi-comp physics directly built-in.
+
+# --- 1. Build Identity & GKI Module Loading Compatibility ---
+CONFIG_LOCALVERSION="-carnot-kestrel-4k"
+# CONFIG_LOCALVERSION_AUTO is not set
+CONFIG_MODVERSIONS=y
+CONFIG_MODULE_UNLOAD=y
+# CONFIG_MODULE_SIG_FORCE is not set
+# CONFIG_TRIM_UNUSED_KSYMS is not set
+# CONFIG_WERROR is not set
+CONFIG_IKCONFIG=y
+CONFIG_IKCONFIG_PROC=y
+
+# Match stock kernel-ranchu LTO_NONE for fast CI builds and identical KCFI behavior
+CONFIG_LTO_NONE=y
+# CONFIG_LTO_CLANG_FULL is not set
+# CONFIG_LTO_CLANG_THIN is not set
+
+# --- 2. Memory Physics: MGLRU & Built-in Multi-Tier ZRAM (LZ4 -> ZSTD) ---
+CONFIG_LRU_GEN=y
+CONFIG_LRU_GEN_ENABLED=y
+# CONFIG_LRU_GEN_STATS is not set
+CONFIG_SWAP=y
+CONFIG_ZSMALLOC=y
+CONFIG_ZRAM=y
+CONFIG_ZRAM_DEF_COMP_LZ4=y
+CONFIG_ZRAM_DEF_COMP="lz4"
+CONFIG_ZRAM_MULTI_COMP=y
+CONFIG_ZRAM_WRITEBACK=y
+CONFIG_ZRAM_MEMORY_TRACKING=y
+CONFIG_CRYPTO_LZ4=y
+CONFIG_CRYPTO_ZSTD=y
+CONFIG_ZSTD_COMPRESS=y
+CONFIG_ZSTD_DECOMPRESS=y
+CONFIG_COMPACTION=y
+CONFIG_MIGRATION=y
+CONFIG_CMA=y
+CONFIG_DMA_CMA=y
+CONFIG_DMABUF_HEAPS=y
+# Leave CONFIG_DMABUF_HEAPS_SYSTEM unset so vendor system_heap.ko loads cleanly
+# CONFIG_TRANSPARENT_HUGEPAGE is not set
+# CONFIG_KSM is not set
+
+# --- 3. Event-Driven PSI, Cgroup v2 & Interactive Uclamp ---
+CONFIG_PSI=y
+# CONFIG_PSI_DEFAULT_DISABLED is not set
+CONFIG_CGROUPS=y
+CONFIG_CGROUP_FREEZER=y
+CONFIG_MEMCG=y
+CONFIG_BLK_CGROUP=y
+CONFIG_CGROUP_CPUACCT=y
+CONFIG_CGROUP_SCHED=y
+CONFIG_FAIR_GROUP_SCHED=y
+CONFIG_CGROUP_BPF=y
+CONFIG_UCLAMP_TASK=y
+CONFIG_UCLAMP_TASK_GROUP=y
+CONFIG_UCLAMP_BUCKETS_COUNT=20
+
+# --- 4. Compressed Read-Only & Flash-Friendly Filesystems ---
+CONFIG_EROFS_FS=y
+CONFIG_EROFS_FS_ZIP=y
+CONFIG_F2FS_FS=y
+CONFIG_F2FS_FS_COMPRESSION=y
+CONFIG_F2FS_FS_LZ4=y
+CONFIG_F2FS_FS_ZSTD=y
+CONFIG_IOSCHED_BFQ=y
+CONFIG_BFQ_GROUP_IOSCHED=y
+
+# --- 5. eBPF & BTF for Android 15 bpfloader ---
+CONFIG_BPF=y
+CONFIG_BPF_SYSCALL=y
+CONFIG_BPF_JIT=y
+CONFIG_BPF_JIT_ALWAYS_ON=y
+CONFIG_DEBUG_INFO_BTF=y
+CONFIG_FTRACE=y

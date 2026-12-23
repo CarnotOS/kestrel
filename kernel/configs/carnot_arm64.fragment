@@ -1,11 +1,19 @@
-# CarnotOS 0.6 "Kestrel" - First-Principles ARM64 Android Kernel Config Fragment
-# Target: Android Common Kernel (GKI android16-6.12+ / android15-6.6+ backport)
+# CarnotOS 0.7 "Kestrel" - Shared ARM64 Android Kernel Config Fragment (Reference)
+#
+# Target-specific fragments (preferred for automated builds):
+#   - kernel/configs/carnot_arm64_6.6_emu.fragment   : Android 15 (android15-6.6) GKI + Emulator 37 bootable
+#   - kernel/configs/carnot_arm64_6.12_scx.fragment  : Android 16 (android16-6.12+) + Linux sched_ext
+#
+# This combined reference fragment mirrors the 6.12+ CarnotOS Kestrel baseline
+# while keeping CONFIG_SCHED_CLASS_EXT, MGLRU, ZRAM multi-comp, Dynamic CMA,
+# EROFS/F2FS, PSI, and uclamp enabled cleanly.
 
 # --- 1. Memory Physics: MGLRU, Multi-Tier ZRAM & Dynamic CMA ---
 CONFIG_LRU_GEN=y
 CONFIG_LRU_GEN_ENABLED=y
 # CONFIG_LRU_GEN_STATS is not set
 CONFIG_SWAP=y
+CONFIG_ZSMALLOC=y
 CONFIG_ZRAM=y
 CONFIG_ZRAM_DEF_COMP_LZ4=y
 CONFIG_ZRAM_DEF_COMP="lz4"
@@ -18,7 +26,6 @@ CONFIG_CRYPTO_LZ4=y
 CONFIG_CRYPTO_ZSTD=y
 CONFIG_ZSTD_COMPRESS=y
 CONFIG_ZSTD_DECOMPRESS=y
-CONFIG_ZSMALLOC=y
 CONFIG_COMPACTION=y
 CONFIG_MIGRATION=y
 CONFIG_MEMORY_ISOLATION=y
@@ -67,7 +74,6 @@ CONFIG_BFQ_GROUP_IOSCHED=y
 CONFIG_LTO_CLANG_THIN=y
 CONFIG_CC_OPTIMIZE_FOR_SIZE=y
 CONFIG_SLUB=y
-# DWARF is stripped from the shipped Image; BTF is required by CONFIG_SCHED_CLASS_EXT
 CONFIG_DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT=y
 CONFIG_DEBUG_INFO_BTF=y
 CONFIG_DEBUG_INFO_COMPRESSED_ZSTD=y

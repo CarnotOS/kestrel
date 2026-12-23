@@ -9,14 +9,15 @@ executable .text pages (libart.so, libhwui.so, framework.oat, SurfaceFlinger,
 foreground app .odex), causing 50-200 ms synchronous major-fault UI stalls on
 the very next tap.
 
-Implement two complementary, POSIX/CTS-transparent MM protections:
+Implement two complementary, POSIX/CTS-transparent and 100% GKI KMI-safe
+MM protections (zero struct file / file_ra_state layout changes):
   1. Adaptive sequential drop-behind (mm/readahead.c):
-     Track consecutive sequential async readahead pages on unmapped regular
-     files (!mapping_mapped(mapping)). Once a sequential buffered stream
-     exceeds 4 MB, deactivate clean, unmapped, non-dirty trailing folios
-     2 MB behind the read cursor via folio_deactivate(). Pages remain cached
-     if RAM is plentiful, but sit at the head of reclaim order the instant
-     memory tightens.
+     When ondemand_readahead() hits sustained sequential async readahead
+     (ra->size >= max_pages) past 4 MB (index >= 1024 pages) on unmapped
+     regular files (!mapping_mapped(mapping)), deactivate clean, unmapped,
+     non-dirty trailing folios 2 MB behind the read cursor via
+     deactivate_file_folio(). Pages remain cached if RAM is plentiful, but sit
+     at the head of reclaim order the instant memory tightens.
   2. Executable folio protection (mm/vmscan.c):
      In folio_check_references(), when a mapped VM_EXEC file-backed folio
      has a clean PTE accessed bit under light/moderate reclaim pressure
@@ -26,35 +27,32 @@ Implement two complementary, POSIX/CTS-transparent MM protections:
      normal reclaim proceeds untouched to prevent OOM.
 
 ---
- include/linux/fs.h |  1 +
- mm/readahead.c     | 49 +++++++++++++++++++++++++++++++++++++++++++++++++
- mm/vmscan.c        | 11 +++++++++++
- 3 files changed, 61 insertions(+)
+ mm/readahead.c | 47 +++++++++++++++++++++++++++++++++++++++++++++++
+ mm/vmscan.c    | 11 +++++++++++
+ 2 files changed, 58 insertions(+)
 
-diff --git a/include/linux/fs.h b/include/linux/fs.h
---- a/include/linux/fs.h
-+++ b/include/linux/fs.h
-@@ -942,6 +942,7 @@ struct file_ra_state {
- 	unsigned int ra_pages;
- 	unsigned int mmap_miss;
- 	loff_t prev_pos;
-+	unsigned long carnot_seq_pages;
- };
- 
- /*
 diff --git a/mm/readahead.c b/mm/readahead.c
 --- a/mm/readahead.c
 +++ b/mm/readahead.c
-@@ -540,6 +540,46 @@ static inline int ra_submit(struct readahead_control *ractl,
+@@ -20,6 +20,8 @@
+ #include <linux/pagemap.h>
+ #include <linux/syscalls.h>
+ #include <linux/file.h>
++#include <linux/pagevec.h>
++#include <linux/swap.h>
+ #include <linux/mm_inline.h>
+ #include <linux/blk-cgroup.h>
+ #include <linux/fadvise.h>
+@@ -540,6 +542,46 @@ static inline int ra_submit(struct readahead_control *ractl,
  	return actual;
  }
  
 +/*
-+ * CarnotOS read-once sequential drop-behind:
++ * CarnotOS read-once sequential drop-behind (100% GKI KMI-safe):
 + * Once an unmapped sequential stream (video/feed buffer, APK unpack, media
-+ * scan) crosses CARNOT_DROPBEHIND_THRESH_PAGES (4 MB), deactivate clean
-+ * unmapped folios trailing CARNOT_DROPBEHIND_WINDOW_PAGES (2 MB) behind the
-+ * current read index so reclaim evicts them before hot VM_EXEC code pages.
++ * scan) hits sustained max-window readahead past 4 MB, deactivate clean
++ * unmapped folios trailing 2 MB behind the read cursor so reclaim evicts
++ * them before hot VM_EXEC code pages.
 + */
 +#define CARNOT_DROPBEHIND_THRESH_PAGES	(4UL * 1024 * 1024 / PAGE_SIZE)
 +#define CARNOT_DROPBEHIND_WINDOW_PAGES	(2UL * 1024 * 1024 / PAGE_SIZE)
@@ -84,7 +82,7 @@ diff --git a/mm/readahead.c b/mm/readahead.c
 +		if (folio_mapped(folio) || folio_test_dirty(folio) ||
 +		    folio_test_writeback(folio) || folio_test_locked(folio))
 +			continue;
-+		folio_deactivate(folio);
++		deactivate_file_folio(folio);
 +	}
 +	folio_batch_release(&fbatch);
 +}
@@ -92,26 +90,15 @@ diff --git a/mm/readahead.c b/mm/readahead.c
  /*
   * On-demand readahead design.
   *
-@@ -630,6 +670,13 @@ static void ondemand_readahead(struct readahead_control *ractl,
+@@ -630,6 +672,11 @@ static void ondemand_readahead(struct readahead_control *ractl,
  		ra->start += ra->size;
  		ra->size = get_next_ra_size(ra, max_pages);
  		ra->async_size = ra->size;
-+		if (!mapping_mapped(ractl->mapping)) {
-+			ra->carnot_seq_pages += ra->size;
-+			if (ra->carnot_seq_pages >= CARNOT_DROPBEHIND_THRESH_PAGES)
-+				carnot_drop_behind_readonce(ractl->mapping, index);
-+		} else {
-+			ra->carnot_seq_pages = 0;
++		if (!mapping_mapped(ractl->mapping) &&
++		    ra->size >= max_pages &&
++		    index >= CARNOT_DROPBEHIND_THRESH_PAGES) {
++			carnot_drop_behind_readonce(ractl->mapping, index);
 +		}
- 		goto readit;
- 	}
- 
-@@ -655,6 +702,8 @@ static void ondemand_readahead(struct readahead_control *ractl,
- 		ra->start = index;
- 		ra->size = get_init_ra_size(req_size, max_pages);
- 		ra->async_size = ra->size > req_size ? ra->size - req_size : ra->size;
-+		/* Reset sequential streak on random seek */
-+		ra->carnot_seq_pages = 0;
  		goto readit;
  	}
  

@@ -1,0 +1,28 @@
+# CarnotOS 0.7 "Kestrel" - Android Init Service for carnot-memd
+# Installed to /system_ext/etc/init/carnot-memd.rc by Soong prebuilt_etc module carnot-memd.rc.
+# Runs in dedicated SELinux domain u:r:carnot_memd:s0 via init_daemon_domain(carnot_memd).
+
+on post-fs-data
+    mkdir /data/misc/carnot 0755 root system
+
+on boot
+    # Early kernel VM and MGLRU physics before userspace memory pressure builds
+    write /sys/kernel/mm/lru_gen/enabled 7
+    write /sys/kernel/mm/lru_gen/min_ttl_ms 1500
+    write /proc/sys/vm/page-cluster 0
+    write /proc/sys/vm/swappiness 160
+    write /proc/sys/vm/vfs_cache_pressure 70
+    write /proc/sys/vm/watermark_scale_factor 150
+    write /proc/sys/vm/dirty_background_ratio 5
+    write /proc/sys/vm/dirty_ratio 15
+    write /proc/sys/vm/extra_free_kbytes 24576
+
+service carnot-memd /system_ext/bin/carnot-memd --gms-compliant --compute-sched --grace 4 --swappiness 160 --ttl-ms 1500
+    class late_start
+    user root
+    group root system readproc
+    capabilities SYS_NICE SYS_PTRACE
+    oom_score_adjust -1000
+    priority 10
+    writepid /dev/cpuset/system-background/tasks
+    critical

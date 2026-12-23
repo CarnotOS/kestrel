@@ -7,8 +7,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 DIST_DIR="${REPO_DIR}/dist"
 STAGE="${DIST_DIR}/module_stage"
-VERSION="${VERSION:-v0.6.0-kestrel}"
-VERSION_CODE="${VERSION_CODE:-600}"
+VERSION="${VERSION:-v0.7.0-kestrel}"
+VERSION_CODE="${VERSION_CODE:-700}"
+INCLUDE_CORE_APPS="${INCLUDE_CORE_APPS:-1}"
 
 rm -rf "${STAGE}"
 mkdir -p \
@@ -33,13 +34,28 @@ cp "${REPO_DIR}/daemons/carnot-memd/build/armeabi-v7a/carnot-memd" "${STAGE}/bin
 cp "${REPO_DIR}/shell/carnot-launcher/build/carnot-launcher.apk" "${STAGE}/apks/CarnotLauncher.apk"
 cp "${REPO_DIR}/shell/carnot-ime/build/carnot-ime.apk" "${STAGE}/apks/CarnotIME.apk"
 
+# Optional Stage 3 Carnot Core Apps suite + CarnotSystemUI companion (set INCLUDE_CORE_APPS=0 to omit)
+if [ "${INCLUDE_CORE_APPS}" = "1" ]; then
+    for pair in \
+        "apps/carnot-files/build/carnot-files.apk:CarnotFiles.apk" \
+        "apps/carnot-clock/build/carnot-clock.apk:CarnotClock.apk" \
+        "apps/carnot-calc/build/carnot-calc.apk:CarnotCalc.apk" \
+        "apps/carnot-sysui/build/carnot-sysui.apk:CarnotSystemUI.apk"; do
+        src="${REPO_DIR}/${pair%%:*}"
+        dst="${pair#*:}"
+        if [ -f "${src}" ]; then
+            cp "${src}" "${STAGE}/apks/${dst}"
+        fi
+    done
+fi
+
 cat > "${STAGE}/module.prop" <<EOF
 id=carnot_kestrel
 name=CarnotOS Kestrel Engine
 version=${VERSION}
 versionCode=${VERSION_CODE}
 author=CarnotOS Project
-description=CarnotOS Kestrel v0.6 Play-Store-compliant compute + memory engine (carnot-memd: PSI, MGLRU, ZRAM, GMS compaction & foreground core isolation) + bare-metal Carnot Launcher & Keyboard.
+description=CarnotOS Kestrel v0.7 Play-Store-compliant compute + memory engine (carnot-memd: PSI, MGLRU, ZRAM multi-comp, GMS compaction & FG core isolation) + bare-metal Carnot Launcher, Keyboard & Core Apps suite.
 EOF
 
 cat > "${STAGE}/META-INF/com/google/android/update-binary" <<'EOF'
@@ -97,6 +113,14 @@ rm -rf "${MODPATH}/bin"
 ui_print "- Installing Carnot Launcher & Carnot Keyboard APKs..."
 pm install -r -g "${MODPATH}/apks/CarnotLauncher.apk" >/dev/null 2>&1 || true
 pm install -r -g "${MODPATH}/apks/CarnotIME.apk" >/dev/null 2>&1 || true
+for extra_apk in CarnotFiles.apk CarnotClock.apk CarnotCalc.apk CarnotSystemUI.apk; do
+  if [ -f "${MODPATH}/apks/${extra_apk}" ]; then
+    ui_print "- Installing optional ${extra_apk}..."
+    pm install -r -g "${MODPATH}/apks/${extra_apk}" >/dev/null 2>&1 || true
+  fi
+done
+appops set org.carnot.files MANAGE_EXTERNAL_STORAGE allow >/dev/null 2>&1 || true
+cmd notification allow_listener org.carnot.sysui/org.carnot.sysui.CarnotNotificationListener >/dev/null 2>&1 || true
 ui_print "- Done! Reboot to activate CarnotOS Kestrel."
 EOF
 
@@ -146,7 +170,7 @@ sf_pid="$(pidof surfaceflinger 2>/dev/null)"
 cmd package compile -m speed -f org.carnot.launcher >/dev/null 2>&1 || true
 cmd package compile -m speed -f org.carnot.ime >/dev/null 2>&1 || true
 
-# Launch persistent carnot-memd v0.6 daemon (Play-compliant GMS compaction + FG core isolation + full Dalvik VMA walk)
+# Launch persistent carnot-memd v0.7 daemon (Play-compliant GMS compaction + FG core isolation + ZRAM multi-comp)
 pkill -x carnot-memd 2>/dev/null || true
 nohup "${MODDIR}/system/bin/carnot-memd" --gms-compliant --compute-sched --grace 4 --swappiness 160 --ttl-ms 1500 </dev/null >/data/local/tmp/carnot_memd.log 2>&1 &
 EOF

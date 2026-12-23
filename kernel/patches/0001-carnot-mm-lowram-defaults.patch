@@ -1,32 +1,56 @@
 From: CarnotOS Project <dev@carnot-os.org>
 Subject: [PATCH] mm: CarnotOS first-principles low-RAM VM & MGLRU defaults
 
-Tune kernel VM defaults for 1.5GB-3GB mobile devices backed by ZRAM and
-slow eMMC flash:
-  1. page_cluster = 0 (zero swap readahead waste on random-access ZRAM).
+Tune kernel VM defaults for 1.5 GB - 3 GB mobile devices backed by ZRAM and
+slow eMMC flash (100% Android GKI 6.6 KMI-safe: zero struct layout changes):
+  1. page_cluster = 0 in swap_setup() (zero swap readahead waste on random-access ZRAM).
   2. vm_swappiness = 100 (compress cold anon > evict hot executable pages to eMMC).
-  3. lru_gen_min_ttl = HZ (1000ms working-set protection floor).
+  3. lru_gen_min_ttl = HZ (1000 ms working-set protection floor).
 
 ---
- mm/swap.c   | 2 +-
+ mm/swap.c   | 9 ++++-----
  mm/vmscan.c | 4 ++--
- 2 files changed, 3 insertions(+), 3 deletions(-)
+ 2 files changed, 6 insertions(+), 7 deletions(-)
 
 diff --git a/mm/swap.c b/mm/swap.c
 --- a/mm/swap.c
 +++ b/mm/swap.c
-@@ -1,5 +1,5 @@
--int page_cluster = 3;
-+int page_cluster = 0;
+@@ -1115,11 +1115,10 @@ void __init swap_setup(void)
+ {
+ 	unsigned long megs = totalram_pages() >> (20 - PAGE_SHIFT);
  
+-	/* Use a smaller cluster for small-memory machines */
+-	if (megs < 16)
+-		page_cluster = 2;
+-	else
+-		page_cluster = 3;
++	/* CarnotOS: zero swap readahead waste on random-access ZRAM */
++	(void)megs;
++	page_cluster = 0;
++
+ 	/*
+ 	 * Right now other parts of the system means that we
+ 	 * _really_ don't want to cluster much more
 diff --git a/mm/vmscan.c b/mm/vmscan.c
 --- a/mm/vmscan.c
 +++ b/mm/vmscan.c
-@@ -1,6 +1,6 @@
+@@ -200,7 +200,7 @@ struct scan_control {
+ /*
+  * From 0 .. 200.  Higher means more swappy.
+  */
 -int vm_swappiness = 60;
 +int vm_swappiness = 100;
  
--static unsigned long lru_gen_min_ttl __read_mostly = 0;
+ static void set_task_reclaim_state(struct task_struct *task,
+ 				   struct reclaim_state *rs)
+@@ -4450,7 +4450,7 @@ static int lru_gen_min_ttl_handler(struct ctl_table *table, int write,
+ /*
+  * Minimum TTL in jiffies to protect working-set folios from thrashing.
+  */
+-static unsigned long lru_gen_min_ttl __read_mostly;
 +static unsigned long lru_gen_min_ttl __read_mostly = HZ;
+ 
+ static void lru_gen_age_node(struct pglist_data *pgdat, struct scan_control *sc)
+ {
 -- 
 2.45.0

@@ -1,0 +1,931 @@
+#!/usr/bin/env python3
+"""
+CarnotOS Kestrel - Project Treble GSI Post-Build & Source Overlay Verifier.
+
+Usage modes:
+  1. Post-build verification of an AOSP product staging tree and/or system.img:
+       python3 verify_gsi_image.py --staging-dir out/target/product/tdgsi_arm64_ab \
+           --image out/target/product/tdgsi_arm64_ab/system.img \
+           --target treble_arm64_bvN --variant vanilla [--json report.json]
+  2. Static preflight check of the repository's GSI overlay, SELinux policy,
+     makefiles, init rc, patches, and FLASHING.md:
+       python3 verify_gsi_image.py --check-overlay /path/to/carnot-os
+  3. Built-in unit tests against synthetic staging trees (positive + negative):
+       python3 verify_gsi_image.py --self-test
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+REQUIRED_APKS = [
+    "CarnotLauncher",
+    "CarnotIME",
+    "CarnotFiles",
+    "CarnotClock",
+    "CarnotCalc",
+    "CarnotSystemUI",
+]
+
+REQUIRED_PROPS = {
+    "ro.config.low_ram": "true",
+    "persist.sys.sf.disable_blurs": "1",
+    "ro.surface_flinger.supports_background_blur": "0",
+    "ro.carnot.scudo.release_interval_ms": "250",
+    "ro.dalvik.vm.enable_uffd_gc": "true",
+    "dalvik.vm.heaptargetutilization": "0.78",
+    "ro.carnot.compat_scale.enabled": "true",
+    "ro.carnot.compat_scale.factor": "0.8",
+}
+
+EXPECTED_PATCHES = [
+    "0001-frameworks-base-carnot-minimal-system-server.patch",
+    "0002-frameworks-native-carnot-noblur-surfaceflinger.patch",
+    "0003-frameworks-base-carnot-lean-systemui-config.patch",
+    "0004-bionic-scudo-aggressive-release.patch",
+    "0005-art-cmc-lowram-heap-utilization.patch",
+    "0006-frameworks-base-compat-scale-policy.patch",
+]
+
+# ELF constants
+ELF_MAGIC = b"\x7fELF"
+ELFCLASS32 = 1
+ELFCLASS64 = 2
+EM_ARM = 40
+EM_AARCH64 = 183
+
+# Image magic constants
+ANDROID_SPARSE_MAGIC = 0xED26FF3A
+EROFS_SUPER_MAGIC = 0xE0F5E1E2
+EXT4_SUPER_MAGIC = 0xEF53
+
+
+@dataclass
+class CheckResult:
+    name: str
+    passed: bool
+    detail: str
+
+
+@dataclass
+class VerificationReport:
+    mode: str
+    target: str = ""
+    variant: str = ""
+    checks: List[CheckResult] = field(default_factory=list)
+
+    def add(self, name: str, passed: bool, detail: str) -> None:
+        self.checks.append(CheckResult(name=name, passed=passed, detail=detail))
+
+    @property
+    def ok(self) -> bool:
+        return all(c.passed for c in self.checks)
+
+    def to_dict(self) -> dict:
+        return {
+            "mode": self.mode,
+            "target": self.target,
+            "variant": self.variant,
+            "ok": self.ok,
+            "passed_count": sum(1 for c in self.checks if c.passed),
+            "failed_count": sum(1 for c in self.checks if not c.passed),
+            "checks": [
+                {"name": c.name, "passed": c.passed, "detail": c.detail}
+                for c in self.checks
+            ],
+        }
+
+
+def strip_hash_comments(text: str) -> str:
+    return "\n".join(line.split("#", 1)[0] for line in text.splitlines())
+
+
+def find_first_existing(base: Path, candidates: List[str]) -> Optional[Path]:
+    for rel in candidates:
+        p = base / rel
+        if p.is_file():
+            return p
+    return None
+
+
+def inspect_elf(path: Path) -> Tuple[bool, str, Optional[int], Optional[int]]:
+    data = path.read_bytes()
+    if len(data) < 20 or data[:4] != ELF_MAGIC:
+        return False, "Not a valid ELF binary (missing \\x7fELF header)", None, None
+    ei_class = data[4]
+    ei_data = data[5]
+    endian = "<" if ei_data == 1 else ">"
+    e_machine = struct.unpack(endian + "H", data[18:20])[0]
+    arch_str = {
+        (ELFCLASS64, EM_AARCH64): "ELF64 AArch64",
+        (ELFCLASS32, EM_ARM): "ELF32 ARM",
+    }.get((ei_class, e_machine), f"ELF class={ei_class} machine={e_machine}")
+    return True, arch_str, ei_class, e_machine
+
+
+def parse_build_props(staging_dir: Path) -> Tuple[Dict[str, str], List[str]]:
+    prop_candidates = [
+        "system/build.prop",
+        "system/etc/build.prop",
+        "system_ext/etc/build.prop",
+        "system/system_ext/etc/build.prop",
+        "product/etc/build.prop",
+        "system/product/etc/build.prop",
+        "build.prop",
+    ]
+    props: Dict[str, str] = {}
+    found_files: List[str] = []
+    for rel in prop_candidates:
+        p = staging_dir / rel
+        if not p.is_file():
+            continue
+        found_files.append(rel)
+        for raw_line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            props[key.strip()] = val.strip()
+    return props, found_files
+
+
+def inspect_image_file(image_path: Path) -> Tuple[bool, str]:
+    if not image_path.is_file():
+        return False, f"Image file not found: {image_path}"
+    size = image_path.stat().st_size
+    if size < 4096:
+        return False, f"Image too small ({size} bytes)"
+
+    with image_path.open("rb") as f:
+        header = f.read(2048)
+
+    sparse_magic = struct.unpack("<I", header[0:4])[0]
+    if sparse_magic == ANDROID_SPARSE_MAGIC:
+        return True, f"Valid Android sparse image ({size} bytes)"
+
+    if len(header) >= 1028:
+        erofs_magic = struct.unpack("<I", header[1024:1028])[0]
+        if erofs_magic == EROFS_SUPER_MAGIC:
+            detail = f"Valid raw EROFS image ({size} bytes)"
+            if shutil.which("dump.erofs"):
+                proc = subprocess.run(
+                    ["dump.erofs", str(image_path)],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    check=False,
+                )
+                if proc.returncode == 0:
+                    detail += " (dump.erofs OK)"
+            return True, detail
+
+    if len(header) >= 1082:
+        ext4_magic = struct.unpack("<H", header[1080:1082])[0]
+        if ext4_magic == EXT4_SUPER_MAGIC:
+            return True, f"Valid raw ext4 image ({size} bytes)"
+
+    return False, "Unrecognized image header (expected Android sparse, EROFS, or ext4)"
+
+
+def verify_staging_tree(
+    staging_dir: Path,
+    target: str = "treble_arm64_bvN",
+    variant: str = "vanilla",
+    image_path: Optional[Path] = None,
+) -> VerificationReport:
+    report = VerificationReport(mode="staging", target=target, variant=variant)
+
+    if not staging_dir.is_dir():
+        report.add("staging_dir", False, f"Staging directory does not exist: {staging_dir}")
+        return report
+    report.add("staging_dir", True, f"Inspecting {staging_dir}")
+
+    # 1. Verify carnot-memd binary and ELF architecture
+    memd_bin = find_first_existing(
+        staging_dir,
+        [
+            "system_ext/bin/carnot-memd",
+            "system/system_ext/bin/carnot-memd",
+            "system/bin/carnot-memd",
+        ],
+    )
+    if memd_bin is None:
+        report.add("carnot_memd_binary", False, "Missing carnot-memd binary in system_ext/bin/")
+    else:
+        is_elf, arch_desc, ei_class, e_machine = inspect_elf(memd_bin)
+        if not is_elf:
+            report.add("carnot_memd_binary", False, f"{memd_bin.name}: {arch_desc}")
+        else:
+            arch_ok = True
+            if target == "treble_arm64_bvN" and (ei_class != ELFCLASS64 or e_machine != EM_AARCH64):
+                arch_ok = False
+            elif target == "treble_a64_bvN" and (ei_class != ELFCLASS32 or e_machine != EM_ARM):
+                arch_ok = False
+            if arch_ok:
+                report.add(
+                    "carnot_memd_binary",
+                    True,
+                    f"Found {memd_bin.relative_to(staging_dir)} ({arch_desc}, {memd_bin.stat().st_size} B)",
+                )
+            else:
+                report.add(
+                    "carnot_memd_binary",
+                    False,
+                    f"Architecture mismatch for {target}: got {arch_desc}",
+                )
+
+    # 2. Verify carnot-memd.rc init service
+    memd_rc = find_first_existing(
+        staging_dir,
+        [
+            "system_ext/etc/init/carnot-memd.rc",
+            "system/system_ext/etc/init/carnot-memd.rc",
+            "system/etc/init/carnot-memd.rc",
+        ],
+    )
+    if memd_rc is None:
+        report.add("carnot_memd_rc", False, "Missing carnot-memd.rc in system_ext/etc/init/")
+    else:
+        rc_text = strip_hash_comments(memd_rc.read_text(encoding="utf-8", errors="replace"))
+        has_service = "service carnot-memd /system_ext/bin/carnot-memd" in rc_text
+        has_class = "class late_start" in rc_text
+        has_dac_override = "DAC_OVERRIDE" in rc_text
+        if has_service and has_class and not has_dac_override:
+            report.add("carnot_memd_rc", True, f"Valid init rc at {memd_rc.relative_to(staging_dir)}")
+        else:
+            reasons = []
+            if not has_service:
+                reasons.append("missing service carnot-memd /system_ext/bin/carnot-memd")
+            if not has_class:
+                reasons.append("missing class late_start")
+            if has_dac_override:
+                reasons.append("forbidden DAC_OVERRIDE capability present")
+            report.add("carnot_memd_rc", False, "; ".join(reasons))
+
+    # 3. Verify all 6 Carnot APKs
+    apk_search_roots = [
+        "system_ext/app",
+        "system_ext/priv-app",
+        "product/app",
+        "product/priv-app",
+        "system/system_ext/app",
+        "system/system_ext/priv-app",
+        "system/product/app",
+        "system/product/priv-app",
+        "system/app",
+        "system/priv-app",
+    ]
+    for app_name in REQUIRED_APKS:
+        candidates = [f"{root}/{app_name}/{app_name}.apk" for root in apk_search_roots]
+        apk_path = find_first_existing(staging_dir, candidates)
+        if apk_path is None:
+            report.add(f"apk_{app_name}", False, f"Missing {app_name}.apk in system_ext/product app dirs")
+            continue
+        raw = apk_path.read_bytes()
+        if len(raw) < 22 or raw[:4] != b"PK\x03\x04":
+            report.add(f"apk_{app_name}", False, f"Invalid ZIP/APK magic in {apk_path.relative_to(staging_dir)}")
+        else:
+            report.add(
+                f"apk_{app_name}",
+                True,
+                f"Found {apk_path.relative_to(staging_dir)} ({len(raw)} B, valid APK)",
+            )
+
+    # 4. Verify build.prop values
+    props, prop_files = parse_build_props(staging_dir)
+    if not prop_files:
+        report.add("build_props_files", False, "No build.prop files found in staging tree")
+    else:
+        report.add("build_props_files", True, f"Parsed {len(prop_files)} prop file(s): {', '.join(prop_files)}")
+
+    version_val = props.get("ro.carnot.version", "")
+    report.add(
+        "prop_ro.carnot.version",
+        bool(version_val),
+        f"ro.carnot.version={version_val!r}" if version_val else "Missing ro.carnot.version",
+    )
+
+    for key, expected in REQUIRED_PROPS.items():
+        actual = props.get(key)
+        report.add(
+            f"prop_{key}",
+            actual == expected,
+            f"{key}={actual}" if actual == expected else f"Expected {key}={expected}, got {actual!r}",
+        )
+
+    # 5. Verify SELinux file_contexts and enforcing policy
+    fc_candidates = [
+        "system_ext/etc/selinux/system_ext_file_contexts",
+        "system/system_ext/etc/selinux/system_ext_file_contexts",
+        "system/etc/selinux/plat_file_contexts",
+        "etc/selinux/file_contexts",
+    ]
+    fc_found = [staging_dir / rel for rel in fc_candidates if (staging_dir / rel).is_file()]
+    if not fc_found:
+        report.add("selinux_file_contexts", False, "No SELinux file_contexts found in staging tree")
+    else:
+        matched = False
+        matched_file = ""
+        pattern = re.compile(r"^/system_ext/bin/carnot-memd\s+u:object_r:carnot_memd_exec:s0\b", re.MULTILINE)
+        for fc in fc_found:
+            if pattern.search(fc.read_text(encoding="utf-8", errors="replace")):
+                matched = True
+                matched_file = str(fc.relative_to(staging_dir))
+                break
+        report.add(
+            "selinux_file_contexts",
+            matched,
+            f"Found carnot_memd_exec label in {matched_file}"
+            if matched
+            else "Missing '/system_ext/bin/carnot-memd u:object_r:carnot_memd_exec:s0' in file_contexts",
+        )
+
+    cil_candidates = [
+        "system_ext/etc/selinux/system_ext_sepolicy.cil",
+        "system/system_ext/etc/selinux/system_ext_sepolicy.cil",
+    ]
+    permissive_hit = None
+    for rel in cil_candidates:
+        p = staging_dir / rel
+        if p.is_file():
+            text = p.read_text(encoding="utf-8", errors="replace")
+            if re.search(r"\(\s*typepermissive\s+carnot_memd\s*\)", text) or re.search(
+                r"^\s*permissive\s+carnot_memd\s*;", text, re.MULTILINE
+            ):
+                permissive_hit = rel
+                break
+    report.add(
+        "selinux_enforcing",
+        permissive_hit is None,
+        "No permissive carnot_memd domain found"
+        if permissive_hit is None
+        else f"CTS violation: permissive carnot_memd found in {permissive_hit}",
+    )
+
+    # 6. Variant compliance check
+    if variant == "vanilla":
+        gms_bloat = []
+        for bloat in ("PrebuiltGmsCore", "Velvet"):
+            cands = [f"{root}/{bloat}/{bloat}.apk" for root in apk_search_roots]
+            hit = find_first_existing(staging_dir, cands)
+            if hit is not None:
+                gms_bloat.append(str(hit.relative_to(staging_dir)))
+        report.add(
+            "variant_vanilla_clean",
+            len(gms_bloat) == 0,
+            "Vanilla image free of stock GMS/Velvet bloat"
+            if not gms_bloat
+            else f"Unexpected GMS bloat in vanilla image: {', '.join(gms_bloat)}",
+        )
+    elif variant == "microg":
+        microg_prop = props.get("ro.carnot.microg.enabled")
+        gmscore_hit = find_first_existing(
+            staging_dir, [f"{root}/GmsCore/GmsCore.apk" for root in apk_search_roots]
+        )
+        ok = (microg_prop == "true") or (gmscore_hit is not None)
+        report.add(
+            "variant_microg",
+            ok,
+            f"microG variant active (prop={microg_prop!r}, apk={'yes' if gmscore_hit else 'no'})"
+            if ok
+            else "microG variant selected but neither ro.carnot.microg.enabled=true nor GmsCore.apk found",
+        )
+
+    # 7. Optional image header check
+    if image_path is not None:
+        img_ok, img_detail = inspect_image_file(image_path)
+        report.add("system_image_file", img_ok, img_detail)
+
+    return report
+
+
+def check_balanced_delimiters(text: str) -> Tuple[bool, str]:
+    """Validate balanced braces/brackets/quotes in Android.bp while ignoring // and /* comments."""
+    i = 0
+    n = len(text)
+    stack: List[str] = []
+    pairs = {"{": "}", "[": "]", "(": ")"}
+    closing = set(pairs.values())
+    in_str = False
+    while i < n:
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        if in_str:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == '"':
+                in_str = False
+            i += 1
+            continue
+        if ch == "/" and nxt == "/":
+            nl = text.find("\n", i)
+            i = n if nl == -1 else nl + 1
+            continue
+        if ch == "/" and nxt == "*":
+            end = text.find("*/", i + 2)
+            if end == -1:
+                return False, "Unterminated block comment /*"
+            i = end + 2
+            continue
+        if ch == '"':
+            in_str = True
+            i += 1
+            continue
+        if ch in pairs:
+            stack.append(pairs[ch])
+        elif ch in closing:
+            if not stack or stack[-1] != ch:
+                return False, f"Unexpected closing delimiter {ch!r}"
+            stack.pop()
+        i += 1
+    if in_str:
+        return False, "Unterminated string literal"
+    if stack:
+        return False, f"Unclosed delimiter(s): {''.join(reversed(stack))}"
+    return True, "Balanced braces, brackets, and quotes"
+
+
+def verify_source_overlay(repo_root: Path) -> VerificationReport:
+    report = VerificationReport(mode="overlay")
+    gsi_dir = repo_root / "packaging" / "gsi"
+    vendor_dir = gsi_dir / "vendor_carnot"
+
+    # 1. Android.bp checks
+    bp_path = vendor_dir / "Android.bp"
+    if not bp_path.is_file():
+        report.add("android_bp_exists", False, f"Missing {bp_path}")
+    else:
+        bp_text = bp_path.read_text(encoding="utf-8")
+        bal_ok, bal_msg = check_balanced_delimiters(bp_text)
+        report.add("android_bp_syntax", bal_ok, bal_msg)
+
+        no_parent_paths = '"..' not in bp_text
+        report.add(
+            "android_bp_no_parent_paths",
+            no_parent_paths,
+            "No illegal '..' relative paths in Android.bp"
+            if no_parent_paths
+            else "Soong forbids '..' in Android.bp paths",
+        )
+
+        required_bp_tokens = [
+            "cc_binary",
+            'name: "carnot-memd"',
+            '"daemons/carnot-memd/carnot_memd.c"',
+            '"-Oz"',
+            "lto:",
+            "prebuilt_etc",
+            'name: "carnot-memd.rc"',
+            'name: "CarnotLauncher"',
+            '"Launcher3QuickStep"',
+            'name: "CarnotIME"',
+            '"LatinIME"',
+            'name: "CarnotFiles"',
+            'name: "CarnotClock"',
+            '"DeskClock"',
+            'name: "CarnotCalc"',
+            '"ExactCalculator"',
+            'name: "CarnotSystemUI"',
+        ]
+        missing_tokens = [t for t in required_bp_tokens if t not in bp_text]
+        report.add(
+            "android_bp_modules",
+            len(missing_tokens) == 0,
+            "All required Soong modules, flags, and overrides present"
+            if not missing_tokens
+            else f"Missing tokens in Android.bp: {', '.join(missing_tokens)}",
+        )
+
+    # 2. SELinux policy checks
+    te_path = vendor_dir / "sepolicy" / "carnot_memd.te"
+    fc_path = vendor_dir / "sepolicy" / "file_contexts"
+    bc_path = vendor_dir / "sepolicy" / "BoardConfigSepolicy.mk"
+
+    if not te_path.is_file():
+        report.add("sepolicy_te", False, f"Missing {te_path}")
+    else:
+        te_text = strip_hash_comments(te_path.read_text(encoding="utf-8"))
+        has_permissive = bool(re.search(r"^\s*permissive\b", te_text, re.MULTILINE))
+        has_dac_override = bool(re.search(r"\bdac_override\b", te_text))
+        req_te = [
+            "type carnot_memd",
+            "coredomain",
+            "mlstrustedsubject",
+            "init_daemon_domain(carnot_memd)",
+            "sys_nice",
+            "sys_ptrace",
+            "proc_pressure_mem",
+            "sysfs_zram",
+            "sysfs_lru_gen_enabled",
+            "cgroup_v2",
+            "getsched",
+            "setsched",
+        ]
+        missing_te = [t for t in req_te if t not in te_text]
+        ok = (not has_permissive) and (not has_dac_override) and (len(missing_te) == 0)
+        detail = "Enforcing least-privilege SELinux policy verified"
+        if not ok:
+            errs = []
+            if has_permissive:
+                errs.append("permissive statement forbidden for CTS")
+            if has_dac_override:
+                errs.append("dac_override violates AOSP neverallow")
+            if missing_te:
+                errs.append(f"missing rules: {', '.join(missing_te)}")
+            detail = "; ".join(errs)
+        report.add("sepolicy_te", ok, detail)
+
+    if not fc_path.is_file():
+        report.add("sepolicy_file_contexts", False, f"Missing {fc_path}")
+    else:
+        fc_text = fc_path.read_text(encoding="utf-8")
+        fc_ok = bool(re.search(r"^/system_ext/bin/carnot-memd\s+u:object_r:carnot_memd_exec:s0$", fc_text, re.MULTILINE))
+        report.add(
+            "sepolicy_file_contexts",
+            fc_ok,
+            "file_contexts labels /system_ext/bin/carnot-memd as carnot_memd_exec"
+            if fc_ok
+            else "Missing /system_ext/bin/carnot-memd u:object_r:carnot_memd_exec:s0",
+        )
+
+    if not bc_path.is_file():
+        report.add("sepolicy_boardconfig", False, f"Missing {bc_path}")
+    else:
+        bc_text = bc_path.read_text(encoding="utf-8")
+        bc_ok = "SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS += vendor/carnot/sepolicy" in bc_text and "erofs" in bc_text
+        report.add(
+            "sepolicy_boardconfig",
+            bc_ok,
+            "BoardConfigSepolicy.mk wires SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS and EROFS"
+            if bc_ok
+            else "BoardConfigSepolicy.mk missing SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS or EROFS",
+        )
+
+    # 3. Init rc check
+    rc_path = vendor_dir / "etc" / "init" / "carnot-memd.rc"
+    if not rc_path.is_file():
+        report.add("init_rc", False, f"Missing {rc_path}")
+    else:
+        rc_text = strip_hash_comments(rc_path.read_text(encoding="utf-8"))
+        rc_ok = (
+            "service carnot-memd /system_ext/bin/carnot-memd" in rc_text
+            and "class late_start" in rc_text
+            and "DAC_OVERRIDE" not in rc_text
+        )
+        report.add("init_rc", rc_ok, "carnot-memd.rc valid and CTS-clean" if rc_ok else "Invalid carnot-memd.rc")
+
+    # 4. Makefiles check (carnot_lowram.mk + treble_arm64_bvN.mk + treble_a64_bvN.mk + AndroidProducts.mk)
+    lowram_mk = repo_root / "aosp-patches" / "carnot_lowram.mk"
+    if not lowram_mk.is_file():
+        report.add("carnot_lowram_mk", False, f"Missing {lowram_mk}")
+    else:
+        mk_text = lowram_mk.read_text(encoding="utf-8")
+        req_mk = [
+            "ro.carnot.version=",
+            "ro.config.low_ram=true",
+            "persist.sys.sf.disable_blurs=1",
+            "ro.carnot.scudo.release_interval_ms=250",
+            "dalvik.vm.heaptargetutilization=0.78",
+            "ro.carnot.compat_scale.factor=0.8",
+            "BOARD_SYSTEMIMAGE_FILE_SYSTEM_TYPE := erofs",
+            "BOARD_EROFS_COMPRESSOR := lz4hc,9",
+            "carnot-memd.rc",
+            *REQUIRED_APKS,
+        ]
+        missing_mk = [t for t in req_mk if t not in mk_text]
+        trailing_bs = mk_text.rstrip().endswith("\\")
+        dup_rc_copy = "PRODUCT_COPY_FILES" in mk_text and "carnot-memd.rc" in mk_text.split("PRODUCT_COPY_FILES", 1)[1]
+        ok = (len(missing_mk) == 0) and (not trailing_bs) and (not dup_rc_copy)
+        report.add(
+            "carnot_lowram_mk",
+            ok,
+            "aosp-patches/carnot_lowram.mk synced with Stage 3 packages, props, and EROFS"
+            if ok
+            else f"Issues in carnot_lowram.mk: missing={missing_mk}, trailing_bs={trailing_bs}, dup_rc_copy={dup_rc_copy}",
+        )
+
+    for target_mk in ("treble_arm64_bvN.mk", "treble_a64_bvN.mk"):
+        p = vendor_dir / target_mk
+        if not p.is_file():
+            report.add(f"mk_{target_mk}", False, f"Missing {p}")
+            continue
+        t = p.read_text(encoding="utf-8")
+        ok = (
+            "$(call inherit-product, vendor/carnot/carnot_lowram.mk)" in t
+            and not t.rstrip().endswith("\\")
+            and target_mk.replace(".mk", "") in t
+        )
+        report.add(
+            f"mk_{target_mk}",
+            ok,
+            f"{target_mk} cleanly inherits vendor/carnot/carnot_lowram.mk"
+            if ok
+            else f"{target_mk} missing inherit-product or syntax issue",
+        )
+
+    # 5. All 6 AOSP patches exist and contain valid diff headers
+    missing_patches = []
+    bad_patches = []
+    for p_name in EXPECTED_PATCHES:
+        pp = repo_root / "aosp-patches" / p_name
+        if not pp.is_file():
+            missing_patches.append(p_name)
+        else:
+            if "diff --git " not in pp.read_text(encoding="utf-8", errors="replace"):
+                bad_patches.append(p_name)
+    report.add(
+        "aosp_patches_0001_0006",
+        not missing_patches and not bad_patches,
+        "All 6 AOSP patches (0001..0006) present with valid unified diff headers"
+        if not missing_patches and not bad_patches
+        else f"missing={missing_patches}, invalid={bad_patches}",
+    )
+
+    # 6. FLASHING.md check (exists + no em dashes)
+    flashing_md = gsi_dir / "FLASHING.md"
+    if not flashing_md.is_file():
+        report.add("flashing_md", False, f"Missing {flashing_md}")
+    else:
+        ftext = flashing_md.read_text(encoding="utf-8")
+        has_em_dash = "\u2014" in ftext
+        req_sections = ["Treble Info", "fastboot reboot fastboot", "fastboot flash system", "arm64_bvN", "a64_bvN", "microG"]
+        missing_sec = [s for s in req_sections if s not in ftext]
+        ok = (not has_em_dash) and (len(missing_sec) == 0)
+        report.add(
+            "flashing_md",
+            ok,
+            "FLASHING.md complete and free of em dashes"
+            if ok
+            else f"FLASHING.md issues: em_dash={has_em_dash}, missing={missing_sec}",
+        )
+
+    return report
+
+
+def _make_fake_elf(arch: str) -> bytes:
+    header = bytearray(64)
+    header[0:4] = ELF_MAGIC
+    header[4] = ELFCLASS64 if arch == "arm64" else ELFCLASS32
+    header[5] = 1  # little-endian
+    header[6] = 1  # EV_CURRENT
+    struct.pack_into("<H", header, 16, 3)  # ET_DYN (PIE)
+    struct.pack_into("<H", header, 18, EM_AARCH64 if arch == "arm64" else EM_ARM)
+    return bytes(header)
+
+
+def _make_fake_apk() -> bytes:
+    # Minimal valid ZIP local file header magic + padding
+    return b"PK\x03\x04" + b"\x14\x00" + (b"\x00" * 64)
+
+
+def _make_fake_erofs_image(path: Path) -> None:
+    buf = bytearray(4096)
+    struct.pack_into("<I", buf, 1024, EROFS_SUPER_MAGIC)
+    path.write_bytes(bytes(buf))
+
+
+def _make_fake_sparse_image(path: Path) -> None:
+    buf = bytearray(4096)
+    struct.pack_into("<I", buf, 0, ANDROID_SPARSE_MAGIC)
+    path.write_bytes(bytes(buf))
+
+
+def _build_synthetic_tree(root: Path, target: str = "treble_arm64_bvN", variant: str = "vanilla") -> None:
+    arch = "arm64" if target == "treble_arm64_bvN" else "a64"
+    memd_path = root / "system_ext" / "bin" / "carnot-memd"
+    memd_path.parent.mkdir(parents=True, exist_ok=True)
+    memd_path.write_bytes(_make_fake_elf(arch))
+    memd_path.chmod(0o755)
+
+    rc_path = root / "system_ext" / "etc" / "init" / "carnot-memd.rc"
+    rc_path.parent.mkdir(parents=True, exist_ok=True)
+    rc_path.write_text(
+        "service carnot-memd /system_ext/bin/carnot-memd --gms-compliant --compute-sched --grace 4\n"
+        "    class late_start\n"
+        "    user root\n"
+        "    group root system readproc\n"
+        "    capabilities SYS_NICE SYS_PTRACE\n",
+        encoding="utf-8",
+    )
+
+    app_partitions = {
+        "CarnotLauncher": "system_ext/app",
+        "CarnotIME": "system_ext/app",
+        "CarnotSystemUI": "system_ext/priv-app",
+        "CarnotFiles": "product/app",
+        "CarnotClock": "product/app",
+        "CarnotCalc": "product/app",
+    }
+    for app, rel_root in app_partitions.items():
+        p = root / rel_root / app / f"{app}.apk"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(_make_fake_apk())
+
+    prop_lines = [
+        "ro.carnot.version=0.7",
+        "ro.carnot.codename=Kestrel",
+        f"ro.carnot.gsi.target={target}",
+        f"ro.carnot.gsi.variant={variant}",
+    ] + [f"{k}={v}" for k, v in REQUIRED_PROPS.items()]
+    if variant == "microg":
+        prop_lines.append("ro.carnot.microg.enabled=true")
+        gmscore = root / "product" / "priv-app" / "GmsCore" / "GmsCore.apk"
+        gmscore.parent.mkdir(parents=True, exist_ok=True)
+        gmscore.write_bytes(_make_fake_apk())
+
+    prop_path = root / "system_ext" / "etc" / "build.prop"
+    prop_path.parent.mkdir(parents=True, exist_ok=True)
+    prop_path.write_text("\n".join(prop_lines) + "\n", encoding="utf-8")
+
+    fc_path = root / "system_ext" / "etc" / "selinux" / "system_ext_file_contexts"
+    fc_path.parent.mkdir(parents=True, exist_ok=True)
+    fc_path.write_text(
+        "/system_ext/bin/carnot-memd u:object_r:carnot_memd_exec:s0\n"
+        "/data/misc/carnot(/.*)? u:object_r:carnot_memd_data_file:s0\n",
+        encoding="utf-8",
+    )
+
+    cil_path = root / "system_ext" / "etc" / "selinux" / "system_ext_sepolicy.cil"
+    cil_path.write_text("(type carnot_memd)\n(type carnot_memd_exec)\n", encoding="utf-8")
+
+
+def run_self_test() -> int:
+    tests: List[Tuple[str, bool, str]] = []
+
+    with tempfile.TemporaryDirectory(prefix="carnot_gsi_selftest_") as tmp:
+        tmp_path = Path(tmp)
+
+        # 1. Valid treble_arm64_bvN vanilla + raw EROFS image
+        t1 = tmp_path / "arm64_vanilla"
+        _build_synthetic_tree(t1, target="treble_arm64_bvN", variant="vanilla")
+        img1 = tmp_path / "arm64_erofs.img"
+        _make_fake_erofs_image(img1)
+        r1 = verify_staging_tree(t1, target="treble_arm64_bvN", variant="vanilla", image_path=img1)
+        tests.append(("pass_arm64_vanilla_erofs", r1.ok, f"passed={r1.ok}"))
+
+        # 2. Valid treble_a64_bvN vanilla + Android sparse image
+        t2 = tmp_path / "a64_vanilla"
+        _build_synthetic_tree(t2, target="treble_a64_bvN", variant="vanilla")
+        img2 = tmp_path / "a64_sparse.img"
+        _make_fake_sparse_image(img2)
+        r2 = verify_staging_tree(t2, target="treble_a64_bvN", variant="vanilla", image_path=img2)
+        tests.append(("pass_a64_vanilla_sparse", r2.ok, f"passed={r2.ok}"))
+
+        # 3. Valid treble_arm64_bvN microg
+        t3 = tmp_path / "arm64_microg"
+        _build_synthetic_tree(t3, target="treble_arm64_bvN", variant="microg")
+        r3 = verify_staging_tree(t3, target="treble_arm64_bvN", variant="microg")
+        tests.append(("pass_arm64_microg", r3.ok, f"passed={r3.ok}"))
+
+        # 4. Negative: missing carnot-memd binary
+        t4 = tmp_path / "neg_missing_memd"
+        _build_synthetic_tree(t4)
+        (t4 / "system_ext" / "bin" / "carnot-memd").unlink()
+        r4 = verify_staging_tree(t4)
+        failed4 = {c.name for c in r4.checks if not c.passed}
+        tests.append(("neg_missing_memd", (not r4.ok) and "carnot_memd_binary" in failed4, f"failed={sorted(failed4)}"))
+
+        # 5. Negative: wrong ELF arch (ELF64 binary inside a64 target)
+        t5 = tmp_path / "neg_wrong_arch"
+        _build_synthetic_tree(t5, target="treble_arm64_bvN")
+        r5 = verify_staging_tree(t5, target="treble_a64_bvN")
+        failed5 = {c.name for c in r5.checks if not c.passed}
+        tests.append(("neg_wrong_elf_arch", (not r5.ok) and "carnot_memd_binary" in failed5, f"failed={sorted(failed5)}"))
+
+        # 6. Negative: missing persist.sys.sf.disable_blurs=1
+        t6 = tmp_path / "neg_no_blur_prop"
+        _build_synthetic_tree(t6)
+        p6 = t6 / "system_ext" / "etc" / "build.prop"
+        p6.write_text(p6.read_text().replace("persist.sys.sf.disable_blurs=1\n", ""), encoding="utf-8")
+        r6 = verify_staging_tree(t6)
+        failed6 = {c.name for c in r6.checks if not c.passed}
+        tests.append(("neg_missing_blur_prop", (not r6.ok) and "prop_persist.sys.sf.disable_blurs" in failed6, f"failed={sorted(failed6)}"))
+
+        # 7. Negative: wrong ro.config.low_ram
+        t7 = tmp_path / "neg_low_ram"
+        _build_synthetic_tree(t7)
+        p7 = t7 / "system_ext" / "etc" / "build.prop"
+        p7.write_text(p7.read_text().replace("ro.config.low_ram=true", "ro.config.low_ram=false"), encoding="utf-8")
+        r7 = verify_staging_tree(t7)
+        failed7 = {c.name for c in r7.checks if not c.passed}
+        tests.append(("neg_low_ram_false", (not r7.ok) and "prop_ro.config.low_ram" in failed7, f"failed={sorted(failed7)}"))
+
+        # 8. Negative: missing CarnotClock.apk
+        t8 = tmp_path / "neg_missing_apk"
+        _build_synthetic_tree(t8)
+        (t8 / "product" / "app" / "CarnotClock" / "CarnotClock.apk").unlink()
+        r8 = verify_staging_tree(t8)
+        failed8 = {c.name for c in r8.checks if not c.passed}
+        tests.append(("neg_missing_clock_apk", (not r8.ok) and "apk_CarnotClock" in failed8, f"failed={sorted(failed8)}"))
+
+        # 9. Negative: corrupt APK bytes
+        t9 = tmp_path / "neg_corrupt_apk"
+        _build_synthetic_tree(t9)
+        (t9 / "system_ext" / "app" / "CarnotIME" / "CarnotIME.apk").write_bytes(b"NOT_A_ZIP_ARCHIVE_DATA!!")
+        r9 = verify_staging_tree(t9)
+        failed9 = {c.name for c in r9.checks if not c.passed}
+        tests.append(("neg_corrupt_apk", (not r9.ok) and "apk_CarnotIME" in failed9, f"failed={sorted(failed9)}"))
+
+        # 10. Negative: missing SELinux file_contexts label
+        t10 = tmp_path / "neg_missing_fc"
+        _build_synthetic_tree(t10)
+        (t10 / "system_ext" / "etc" / "selinux" / "system_ext_file_contexts").write_text("# empty\n", encoding="utf-8")
+        r10 = verify_staging_tree(t10)
+        failed10 = {c.name for c in r10.checks if not c.passed}
+        tests.append(("neg_missing_selinux_fc", (not r10.ok) and "selinux_file_contexts" in failed10, f"failed={sorted(failed10)}"))
+
+        # 11. Negative: permissive carnot_memd in CIL
+        t11 = tmp_path / "neg_permissive_cil"
+        _build_synthetic_tree(t11)
+        (t11 / "system_ext" / "etc" / "selinux" / "system_ext_sepolicy.cil").write_text(
+            "(typepermissive carnot_memd)\n", encoding="utf-8"
+        )
+        r11 = verify_staging_tree(t11)
+        failed11 = {c.name for c in r11.checks if not c.passed}
+        tests.append(("neg_permissive_selinux", (not r11.ok) and "selinux_enforcing" in failed11, f"failed={sorted(failed11)}"))
+
+        # 12. Negative: stock PrebuiltGmsCore leaked into vanilla variant
+        t12 = tmp_path / "neg_vanilla_gms"
+        _build_synthetic_tree(t12, variant="vanilla")
+        bloat = t12 / "product" / "priv-app" / "PrebuiltGmsCore" / "PrebuiltGmsCore.apk"
+        bloat.parent.mkdir(parents=True, exist_ok=True)
+        bloat.write_bytes(_make_fake_apk())
+        r12 = verify_staging_tree(t12, variant="vanilla")
+        failed12 = {c.name for c in r12.checks if not c.passed}
+        tests.append(("neg_vanilla_gms_leak", (not r12.ok) and "variant_vanilla_clean" in failed12, f"failed={sorted(failed12)}"))
+
+        # 13. Negative: invalid garbage system.img
+        t13 = tmp_path / "neg_bad_img"
+        _build_synthetic_tree(t13)
+        bad_img = tmp_path / "bad.img"
+        bad_img.write_bytes(b"\x00" * 4096)
+        r13 = verify_staging_tree(t13, image_path=bad_img)
+        failed13 = {c.name for c in r13.checks if not c.passed}
+        tests.append(("neg_bad_image_magic", (not r13.ok) and "system_image_file" in failed13, f"failed={sorted(failed13)}"))
+
+    passed = sum(1 for _, ok, _ in tests if ok)
+    print(f"[verify_gsi_image] Self-test suite: {passed}/{len(tests)} passed")
+    for name, ok, detail in tests:
+        status = "PASS" if ok else "FAIL"
+        print(f"  [{status}] {name}: {detail}")
+    return 0 if passed == len(tests) else 1
+
+
+def print_report(report: VerificationReport) -> None:
+    passed = sum(1 for c in report.checks if c.passed)
+    total = len(report.checks)
+    print(f"[verify_gsi_image] mode={report.mode} result={'PASS' if report.ok else 'FAIL'} ({passed}/{total} checks passed)")
+    for c in report.checks:
+        tag = "PASS" if c.passed else "FAIL"
+        print(f"  [{tag}] {c.name}: {c.detail}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="CarnotOS Kestrel Treble GSI Verifier")
+    parser.add_argument("--staging-dir", type=Path, help="Built AOSP product staging dir (e.g. out/target/product/<dev>)")
+    parser.add_argument("--image", type=Path, help="Optional built system.img path to inspect header magic")
+    parser.add_argument("--target", default="treble_arm64_bvN", choices=["treble_arm64_bvN", "treble_a64_bvN"])
+    parser.add_argument("--variant", default="vanilla", choices=["vanilla", "microg"])
+    parser.add_argument("--check-overlay", type=Path, help="Validate repository GSI overlay, SELinux, makefiles, and patches")
+    parser.add_argument("--self-test", action="store_true", help="Run built-in unit tests against synthetic staging trees")
+    parser.add_argument("--json", type=Path, dest="json_out", help="Optional path to write JSON verification report")
+    args = parser.parse_args()
+
+    if args.self_test:
+        return run_self_test()
+
+    if args.check_overlay is not None:
+        report = verify_source_overlay(args.check_overlay.resolve())
+    elif args.staging_dir is not None:
+        report = verify_staging_tree(
+            args.staging_dir.resolve(),
+            target=args.target,
+            variant=args.variant,
+            image_path=args.image.resolve() if args.image else None,
+        )
+    else:
+        parser.error("Provide one of --staging-dir, --check-overlay, or --self-test")
+        return 2
+
+    print_report(report)
+    if args.json_out is not None:
+        args.json_out.parent.mkdir(parents=True, exist_ok=True)
+        args.json_out.write_text(json.dumps(report.to_dict(), indent=2) + "\n", encoding="utf-8")
+
+    return 0 if report.ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

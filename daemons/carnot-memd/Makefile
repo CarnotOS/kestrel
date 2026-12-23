@@ -16,6 +16,7 @@ TOOLCHAIN := $(NDK_ROOT)/toolchains/llvm/prebuilt/$(HOST_TAG)/bin
 CC_ARM64  := $(TOOLCHAIN)/aarch64-linux-android29-clang
 CC_ARM32  := $(TOOLCHAIN)/armv7a-linux-androideabi29-clang
 STRIP     := $(TOOLCHAIN)/llvm-strip
+HOST_CC   ?= cc
 
 CFLAGS    := -std=c11 -Oz -flto -Wall -Wextra -Werror \
              -fno-asynchronous-unwind-tables -fno-unwind-tables \
@@ -25,6 +26,7 @@ LDFLAGS   := -flto -pie -Wl,--gc-sections -Wl,--icf=all -s
 OUT_DIR   := build
 BIN_ARM64 := $(OUT_DIR)/arm64-v8a/carnot-memd
 BIN_ARM32 := $(OUT_DIR)/armeabi-v7a/carnot-memd
+BIN_TEST  := $(OUT_DIR)/test_memd
 
 all: carnot-memd $(BIN_ARM64) $(BIN_ARM32)
 
@@ -44,7 +46,14 @@ $(BIN_ARM32): carnot_memd.c
 	$(STRIP) --strip-all -R .comment $@
 	@ls -lh $@
 
+test: $(BIN_TEST)
+	./$(BIN_TEST)
+
+$(BIN_TEST): test_memd.c carnot_memd.c
+	@mkdir -p $(dir $@)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror test_memd.c -o $@
+
 clean:
 	rm -rf $(OUT_DIR) carnot-memd
 
-.PHONY: all clean
+.PHONY: all clean test

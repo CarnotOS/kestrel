@@ -30,9 +30,10 @@ jobs:
             "build-tools;35.0.0" \
             "ndk;28.0.13004108" >/dev/null
 
-      - name: Build carnot-memd v0.6 (ARM64 + ARM32)
+      - name: Build & test carnot-memd v0.7 (host unit tests + ARM64 + ARM32)
         run: |
           NDK_PATH="$(ls -d ${ANDROID_HOME}/ndk/28.* | head -n 1)"
+          make -C daemons/carnot-memd test
           make -C daemons/carnot-memd NDK_ROOT="${NDK_PATH}" HOST_TAG=linux-x86_64 all
           file daemons/carnot-memd/build/arm64-v8a/carnot-memd
           file daemons/carnot-memd/build/armeabi-v7a/carnot-memd
@@ -44,21 +45,25 @@ jobs:
           make -C kernel/sched_ext CLANG="${CLANG_BIN}" SCX_API=612 syntax-check
           make -C kernel/sched_ext CLANG="${CLANG_BIN}" SCX_API=613 syntax-check
 
-      - name: Build bare-metal Carnot Launcher, Carnot Keyboard & Carnot Native Shell APKs
+      - name: Build all 7 bare-metal CarnotOS Kestrel APKs
         run: |
           NDK_PATH="$(ls -d ${ANDROID_HOME}/ndk/28.* | head -n 1)"
           ./shell/carnot-launcher/build.sh
           ./shell/carnot-ime/build.sh
           ANDROID_NDK_HOME="${NDK_PATH}" HOST_TAG=linux-x86_64 ./shell/carnot-native-shell/build.sh
+          ./apps/carnot-sysui/build.sh
+          ./apps/carnot-files/build.sh
+          ./apps/carnot-clock/build.sh
+          ./apps/carnot-calc/build.sh
 
       - name: Package flashable Magisk / KernelSU module ZIP
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             REL_VER="${GITHUB_REF_NAME}"
           else
-            REL_VER="v0.6.0-kestrel"
+            REL_VER="v0.7.0-kestrel"
           fi
-          VERSION="${REL_VER}" VERSION_CODE=600 ./packaging/magisk-module/build_module.sh
+          VERSION="${REL_VER}" VERSION_CODE=700 INCLUDE_CORE_APPS=1 ./packaging/magisk-module/build_module.sh
           ls -lh dist/carnot-kestrel-module.zip
 
       - name: Upload downloadable build artifacts
@@ -70,6 +75,10 @@ jobs:
             shell/carnot-launcher/build/carnot-launcher.apk
             shell/carnot-ime/build/carnot-ime.apk
             shell/carnot-native-shell/build/carnot-native-shell.apk
+            apps/carnot-sysui/build/carnot-sysui.apk
+            apps/carnot-files/build/carnot-files.apk
+            apps/carnot-clock/build/carnot-clock.apk
+            apps/carnot-calc/build/carnot-calc.apk
             daemons/carnot-memd/build/arm64-v8a/carnot-memd
             daemons/carnot-memd/build/armeabi-v7a/carnot-memd
 
@@ -83,3 +92,7 @@ jobs:
             shell/carnot-launcher/build/carnot-launcher.apk
             shell/carnot-ime/build/carnot-ime.apk
             shell/carnot-native-shell/build/carnot-native-shell.apk
+            apps/carnot-sysui/build/carnot-sysui.apk
+            apps/carnot-files/build/carnot-files.apk
+            apps/carnot-clock/build/carnot-clock.apk
+            apps/carnot-calc/build/carnot-calc.apk

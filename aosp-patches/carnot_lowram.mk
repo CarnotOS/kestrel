@@ -1,17 +1,19 @@
-# CarnotOS 0.6 "Kestrel" - AOSP Product Configuration Overlay (Low-RAM / Play-Store Compliant)
-# Include from your device or Treble GSI product makefile:
+# CarnotOS 0.7 "Kestrel" - AOSP Product Configuration Overlay (Low-RAM / Play-Store Compliant)
+# Include from your device or Project Treble GSI product makefile:
 #   $(call inherit-product, vendor/carnot/carnot_lowram.mk)
 
 PRODUCT_BRAND := CarnotOS
 PRODUCT_ENABLE_UFFD_GC := true
 
 PRODUCT_PROPERTY_OVERRIDES += \
-    ro.carnot.version=0.6 \
+    ro.carnot.version=0.7 \
     ro.carnot.codename=Kestrel \
     ro.carnot.minimal_services=true \
     ro.carnot.memd.grace=4 \
     ro.carnot.memd.swappiness=160 \
     ro.carnot.memd.ttl_ms=1500 \
+    ro.carnot.memd.gms_compliant=true \
+    ro.carnot.memd.compute_sched=true \
     ro.carnot.scudo.release_interval_ms=250 \
     ro.carnot.compat_scale.enabled=true \
     ro.carnot.compat_scale.factor=0.8 \
@@ -44,19 +46,22 @@ PRODUCT_PROPERTY_OVERRIDES += \
     ro.hwui.drop_shadow_cache_size=2 \
     ro.hwui.texture_cache_flushrate=0.4
 
-# Use EROFS compressed read-only partitions for faster eMMC random reads & tiny page cache
+# Use EROFS compressed read-only partitions for faster eMMC random reads and minimal page cache.
+# Note: vendor/carnot/sepolicy/BoardConfigSepolicy.mk mirrors these BOARD_* vars for BoardConfig.mk.
 BOARD_SYSTEMIMAGE_FILE_SYSTEM_TYPE := erofs
 BOARD_VENDORIMAGE_FILE_SYSTEM_TYPE := erofs
 BOARD_PRODUCTIMAGE_FILE_SYSTEM_TYPE := erofs
 BOARD_EROFS_COMPRESSOR := lz4hc,9
 BOARD_EROFS_PCLUSTER_SIZE := 262144
 
-# Replace bloated system shell & keyboard with Carnot bare-metal stack
+# Kestrel Stage 3 bare-metal userspace stack (Soong modules in vendor/carnot/Android.bp).
+# carnot-memd.rc is installed to /system_ext/etc/init/carnot-memd.rc via prebuilt_etc.
 PRODUCT_PACKAGES += \
     carnot-memd \
+    carnot-memd.rc \
     CarnotLauncher \
-    CarnotIME
-
-# Native init service for carnot-memd v0.6 (--grace 4 --swappiness 160 --ttl-ms 1500)
-PRODUCT_COPY_FILES += \
-    vendor/carnot/aosp-patches/carnot-memd.rc:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/init/carnot-memd.rc
+    CarnotIME \
+    CarnotFiles \
+    CarnotClock \
+    CarnotCalc \
+    CarnotSystemUI

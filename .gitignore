@@ -6,6 +6,8 @@ kernel/sched_ext/*.o
 kernel/sched_ext/*.o.check
 shell/*/build/
 shell/*.keystore
+apps/*/build/
+apps/*.keystore
 daemons/carnot-memd/build/
 daemons/carnot-memd/carnot-memd
 bench/mem_balloon

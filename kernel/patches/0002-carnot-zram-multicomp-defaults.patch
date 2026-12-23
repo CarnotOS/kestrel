@@ -13,8 +13,8 @@ Configure zram_drv so that whenever CONFIG_ZRAM_MULTI_COMP is enabled,
 ZRAM_PRIMARY_COMP stays on fast LZ4 (CONFIG_ZRAM_DEF_COMP="lz4") and
 ZRAM_SECONDARY_COMP is pre-armed with ZSTD via kstrdup() at device creation
 time (overridable via module param zram.default_recomp=none or sysfs
-recomp_algorithm). This eliminates boot-time init races and lets
-carnot-memd immediately trigger `echo "type=idle" > /sys/block/zram0/recompress`.
+recomp_algorithm). 100% Android GKI 6.6 KMI-safe (leaf driver, zero KMI
+exports modified).
 
 ---
  drivers/block/zram/zram_drv.c | 25 +++++++++++++++++++++++++
@@ -55,8 +55,8 @@ diff --git a/drivers/block/zram/zram_drv.c b/drivers/block/zram/zram_drv.c
 +		if (zram->comp_algs[ZRAM_SECONDARY_COMP])
 +			zram->num_active_comps = 2;
 +		else
-+			pr_warn("zram%d: failed to arm default recomp %s\n",
-+				device_id, default_recomp);
++			pr_warn("zram: failed to arm default recomp %s\n",
++				default_recomp);
 +	}
 +#endif
  	/*

@@ -1,0 +1,90 @@
+# CarnotOS Kestrel - Least-Privilege Enforcing SELinux Policy for carnot-memd
+#
+# CTS / AOSP 15 SELinux compliance invariants:
+#   - Enforcing only: NO permissive statement.
+#   - Scoped to SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS (lives inside GSI system.img,
+#     requiring zero vendor partition sepolicy changes on Project Treble devices).
+#   - NO dac_override / dac_read_search (avoids AOSP domain.te neverallow).
+#   - NO blanket domain:process ptrace (only PTRACE_MODE_READ_FSCREDS file:read
+#     plus process getsched/setsched on explicit userspace target domains).
+
+type carnot_memd, domain, coredomain, mlstrustedsubject;
+type carnot_memd_exec, system_file_type, exec_type, file_type;
+type carnot_memd_data_file, file_type, data_file_type, core_data_file_type;
+
+init_daemon_domain(carnot_memd)
+
+# Least-privilege Linux capabilities:
+#   - sys_nice:   setpriority(), sched_setaffinity(), and process_madvise()
+#   - sys_ptrace: PTRACE_MODE_READ_FSCREDS for /proc/<pid>/maps, smaps_rollup,
+#                 pidfd_open(), and process_madvise()
+allow carnot_memd self:capability { sys_nice sys_ptrace };
+allow carnot_memd self:process { getsched setsched signal };
+allow carnot_memd self:file rw_file_perms;
+
+# Enumerate /proc and read global kernel memory/CPU telemetry
+allow carnot_memd proc:dir r_dir_perms;
+allow carnot_memd proc_meminfo:file r_file_perms;
+allow carnot_memd proc_vmstat:file r_file_perms;
+allow carnot_memd proc_stat:file r_file_perms;
+
+# Event-driven PSI memory monitor (/proc/pressure/memory open O_RDWR + trigger write + epoll)
+allow carnot_memd proc_pressure_mem:file rw_file_perms;
+
+# Kernel VM sysctl tuning (/proc/sys/vm/*)
+allow carnot_memd proc_page_cluster:file rw_file_perms;
+allow carnot_memd proc_dirty:file rw_file_perms;
+allow carnot_memd proc_extra_free_kbytes:file rw_file_perms;
+allow carnot_memd proc_watermark_scale_factor:file rw_file_perms;
+
+# Multi-Gen LRU (/sys/kernel/mm/lru_gen/*) and ZRAM (/sys/block/zram0/*) rw control
+allow carnot_memd sysfs_lru_gen_enabled:dir r_dir_perms;
+allow carnot_memd sysfs_lru_gen_enabled:file rw_file_perms;
+allow carnot_memd sysfs_zram:dir r_dir_perms;
+allow carnot_memd sysfs_zram:file rw_file_perms;
+
+# Screen-on backlight detection and CPU topology detection (read-only)
+allow carnot_memd sysfs_leds:dir r_dir_perms;
+allow carnot_memd sysfs_leds:file r_file_perms;
+allow carnot_memd sysfs_devices_system_cpu:dir r_dir_perms;
+allow carnot_memd sysfs_devices_system_cpu:file r_file_perms;
+
+# Cgroup v2 inspection (AMS cgroup.freeze) and isolated background hog cpu.max throttling
+allow carnot_memd cgroup_v2:dir r_dir_perms;
+allow carnot_memd cgroup_v2:file rw_file_perms;
+allow carnot_memd cgroup:dir r_dir_perms;
+allow carnot_memd cgroup:file r_file_perms;
+
+# Read /proc/<pid>/{cmdline,status,oom_score_adj,cgroup,maps,smaps_rollup,task/*/comm},
+# run pidfd_open() + process_madvise(MADV_COLD/MADV_PAGEOUT), and apply
+# sched_setaffinity()/setpriority() strictly on userspace app/compositor/bg-hog targets.
+# Security-critical domains (init, keystore, vold, gatekeeperd, tee) are intentionally excluded.
+r_dir_file(carnot_memd, appdomain)
+r_dir_file(carnot_memd, system_server)
+r_dir_file(carnot_memd, surfaceflinger)
+r_dir_file(carnot_memd, dex2oat)
+r_dir_file(carnot_memd, installd)
+r_dir_file(carnot_memd, mediaextractor)
+
+allow carnot_memd {
+    appdomain
+    system_server
+    surfaceflinger
+    dex2oat
+    installd
+    mediaextractor
+}:process { getsched setsched };
+
+# Working-set prefetch via posix_fadvise(POSIX_FADV_WILLNEED) on core libraries and fonts
+allow carnot_memd system_file:file r_file_perms;
+
+# Atomic telemetry status publication under /data/misc/carnot
+allow carnot_memd system_data_file:dir search;
+allow carnot_memd carnot_memd_data_file:dir create_dir_perms;
+allow carnot_memd carnot_memd_data_file:file create_file_perms;
+
+# Allow CarnotLauncher (platform_app) and CarnotSystemUI (priv_app) read-only telemetry access
+allow platform_app carnot_memd_data_file:dir search;
+allow platform_app carnot_memd_data_file:file r_file_perms;
+allow priv_app carnot_memd_data_file:dir search;
+allow priv_app carnot_memd_data_file:file r_file_perms;

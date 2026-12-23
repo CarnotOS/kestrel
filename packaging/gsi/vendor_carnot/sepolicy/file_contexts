@@ -1,0 +1,3 @@
+# CarnotOS Kestrel - SELinux file_contexts for system_ext GSI overlay
+/system_ext/bin/carnot-memd                  u:object_r:carnot_memd_exec:s0
+/data/misc/carnot(/.*)?                      u:object_r:carnot_memd_data_file:s0

@@ -1,0 +1,140 @@
+// CarnotOS Kestrel (v0.7) - AOSP 15 Soong Vendor Overlay
+// Staged into vendor/carnot/ by packaging/gsi/build_gsi.sh for Project Treble GSI builds
+// (treble_arm64_bvN for 64-bit phones and treble_a64_bvN for 2 GB 32-bit-userspace Go phones).
+
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+// Native C11 compute + memory daemon compiled for both 64-bit (arm64) and 32-bit (arm) targets.
+// Uses -Oz size optimization and Soong ThinLTO (-flto=thin) with full symbol stripping.
+cc_binary {
+    name: "carnot-memd",
+    system_ext_specific: true,
+    srcs: ["daemons/carnot-memd/carnot_memd.c"],
+    compile_multilib: "first",
+    stl: "none",
+    cflags: [
+        "-std=c11",
+        "-Oz",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-fno-asynchronous-unwind-tables",
+        "-fno-unwind-tables",
+        "-fmerge-all-constants",
+        "-ffunction-sections",
+        "-fdata-sections",
+    ],
+    ldflags: [
+        "-Wl,--gc-sections",
+        "-Wl,--icf=all",
+    ],
+    lto: {
+        thin: true,
+    },
+    strip: {
+        all: true,
+    },
+    arch: {
+        arm: {
+            instruction_set: "thumb",
+        },
+    },
+    required: ["carnot-memd.rc"],
+}
+
+// Init service definition installed to /system_ext/etc/init/carnot-memd.rc
+prebuilt_etc {
+    name: "carnot-memd.rc",
+    src: "etc/init/carnot-memd.rc",
+    sub_dir: "init",
+    system_ext_specific: true,
+}
+
+// Bare-metal OLED Home Shell (replaces heavy stock Launcher3QuickStep)
+android_app_import {
+    name: "CarnotLauncher",
+    apk: "prebuilts/apps/CarnotLauncher/CarnotLauncher.apk",
+    system_ext_specific: true,
+    certificate: "platform",
+    overrides: [
+        "Home",
+        "Launcher2",
+        "Launcher3",
+        "Launcher3QuickStep",
+    ],
+    dex_preopt: {
+        enabled: true,
+    },
+}
+
+// Bare-metal single-View Canvas Keyboard (replaces LatinIME)
+android_app_import {
+    name: "CarnotIME",
+    apk: "prebuilts/apps/CarnotIME/CarnotIME.apk",
+    system_ext_specific: true,
+    default_dev_cert: true,
+    overrides: [
+        "LatinIME",
+    ],
+    dex_preopt: {
+        enabled: true,
+    },
+}
+
+// Bare-metal OLED File Manager.
+// Intentionally does not override DocumentsUI so AOSP Storage Access Framework (SAF)
+// document provider contracts remain 100% CTS-compliant for Play Store apps.
+android_app_import {
+    name: "CarnotFiles",
+    apk: "prebuilts/apps/CarnotFiles/CarnotFiles.apk",
+    product_specific: true,
+    default_dev_cert: true,
+    dex_preopt: {
+        enabled: true,
+    },
+}
+
+// Bare-metal OLED Clock / Stopwatch / Timer (replaces DeskClock)
+android_app_import {
+    name: "CarnotClock",
+    apk: "prebuilts/apps/CarnotClock/CarnotClock.apk",
+    product_specific: true,
+    default_dev_cert: true,
+    overrides: [
+        "DeskClock",
+    ],
+    dex_preopt: {
+        enabled: true,
+    },
+}
+
+// Bare-metal OLED Calculator (replaces ExactCalculator)
+android_app_import {
+    name: "CarnotCalc",
+    apk: "prebuilts/apps/CarnotCalc/CarnotCalc.apk",
+    product_specific: true,
+    default_dev_cert: true,
+    overrides: [
+        "ExactCalculator",
+        "Calculator",
+    ],
+    dex_preopt: {
+        enabled: true,
+    },
+}
+
+// Bare-metal Control Center, Quick Panel & Notification Shade companion.
+// Ships alongside lean-config SystemUI (patch 0003) to preserve Keyguard and StatusBar
+// CTS contracts; full SystemUI replacement is opt-in via config_systemUIServiceComponent.
+android_app_import {
+    name: "CarnotSystemUI",
+    apk: "prebuilts/apps/CarnotSystemUI/CarnotSystemUI.apk",
+    system_ext_specific: true,
+    privileged: true,
+    certificate: "platform",
+    dex_preopt: {
+        enabled: true,
+    },
+}

@@ -1,0 +1,200 @@
+name: Build CarnotOS ARM64 GKI Kernel
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_branch:
+        description: "Android Common Kernel branch (default: android15-6.6)"
+        required: false
+        default: "android15-6.6"
+        type: string
+      kernel_profile:
+        description: "CarnotOS kernel config profile"
+        required: false
+        default: "6.6-emu"
+        type: choice
+        options:
+          - "6.6-emu"
+          - "6.12-scx"
+  push:
+    branches: [ main ]
+    paths:
+      - "kernel/**"
+      - ".github/workflows/build-kernel.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  preflight-validate:
+    name: Preflight Kernel Scripts, Patches & sched_ext BPF Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout CarnotOS Kestrel
+        uses: actions/checkout@v4
+
+      - name: Validate shell script syntax
+        run: |
+          bash -n kernel/apply_patches.sh
+          bash -n kernel/build_kernel_docker.sh
+
+      - name: Run kernel patch orchestrator self-test
+        run: |
+          chmod +x kernel/apply_patches.sh
+          ./kernel/apply_patches.sh --self-test
+
+      - name: Verify unified diff cleanliness for kernel/patches/0001..0004
+        run: |
+          for p in kernel/patches/*.patch; do
+            echo "Checking ${p}..."
+            git apply --stat "${p}"
+          done
+
+      - name: Verify Linux 6.12+ sched_ext eBPF scheduler (SCX_API 612 & 613)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends clang llvm
+          make -C kernel/sched_ext CLANG=clang SCX_API=612 syntax-check
+          make -C kernel/sched_ext CLANG=clang SCX_API=613 syntax-check
+
+  build-arm64-kernel:
+    name: Build ARM64 GKI Kernel Image (${{ inputs.kernel_profile || '6.6-emu' }})
+    needs: preflight-validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      KERNEL_BRANCH: ${{ inputs.kernel_branch || 'android15-6.6' }}
+      KERNEL_PROFILE: ${{ inputs.kernel_profile || '6.6-emu' }}
+      KERNEL_REPO: https://android.googlesource.com/kernel/common
+    steps:
+      - name: Checkout CarnotOS Kestrel
+        uses: actions/checkout@v4
+
+      - name: Free runner disk space for kernel build
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android/sdk/ndk /usr/local/share/boost || true
+          df -h
+
+      - name: Install ARM64 LLVM/Clang 18 kernel build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            bc bison flex clang lld llvm libelf-dev libssl-dev dwarves \
+            zstd lz4 make python3 kmod cpio git ca-certificates openssl rsync
+          clang --version
+          ld.lld --version
+          pahole --version
+
+      - name: Resolve kernel profile fragment and branch
+        id: profile
+        run: |
+          if [[ "${KERNEL_PROFILE}" == "6.12-scx" ]]; then
+            BRANCH="${KERNEL_BRANCH}"
+            if [[ "${BRANCH}" == "android15-6.6" ]]; then
+              BRANCH="android16-6.12"
+            fi
+            FRAGMENT="kernel/configs/carnot_arm64_6.12_scx.fragment"
+            ARTIFACT="carnot-android16-6.12-arm64-Image"
+          else
+            BRANCH="${KERNEL_BRANCH}"
+            FRAGMENT="kernel/configs/carnot_arm64_6.6_emu.fragment"
+            ARTIFACT="carnot-android15-6.6-arm64-Image"
+          fi
+          echo "branch=${BRANCH}" >> "${GITHUB_OUTPUT}"
+          echo "fragment=${FRAGMENT}" >> "${GITHUB_OUTPUT}"
+          echo "artifact=${ARTIFACT}" >> "${GITHUB_OUTPUT}"
+          echo "Profile=${KERNEL_PROFILE} Branch=${BRANCH} Fragment=${FRAGMENT}"
+
+      - name: Shallow-clone Android Common Kernel (${{ steps.profile.outputs.branch }})
+        run: |
+          git clone --depth=1 --branch "${{ steps.profile.outputs.branch }}" \
+            "${KERNEL_REPO}" "${RUNNER_TEMP}/kernel-src"
+          git -C "${RUNNER_TEMP}/kernel-src" log -1 --oneline
+
+      - name: Apply and verify CarnotOS MM/ZRAM/Touch-Boost patches (0001..0004)
+        run: |
+          chmod +x kernel/apply_patches.sh
+          ./kernel/apply_patches.sh --kernel-dir "${RUNNER_TEMP}/kernel-src"
+          ./kernel/apply_patches.sh --kernel-dir "${RUNNER_TEMP}/kernel-src" --verify-only
+
+      - name: Configure ARM64 GKI + CarnotOS fragment and verify .config
+        run: |
+          mkdir -p "${RUNNER_TEMP}/kernel-out"
+          make -C "${RUNNER_TEMP}/kernel-src" \
+            ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+            O="${RUNNER_TEMP}/kernel-out" \
+            gki_defconfig
+
+          "${RUNNER_TEMP}/kernel-src/scripts/kconfig/merge_config.sh" -m \
+            -O "${RUNNER_TEMP}/kernel-out" \
+            "${RUNNER_TEMP}/kernel-out/.config" \
+            "${GITHUB_WORKSPACE}/${{ steps.profile.outputs.fragment }}"
+
+          make -C "${RUNNER_TEMP}/kernel-src" \
+            ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+            O="${RUNNER_TEMP}/kernel-out" \
+            olddefconfig
+
+          echo "=== Verifying required CarnotOS Kconfig options ==="
+          CFG="${RUNNER_TEMP}/kernel-out/.config"
+          REQUIRED=(
+            "CONFIG_ZRAM=y"
+            "CONFIG_ZRAM_MULTI_COMP=y"
+            "CONFIG_ZRAM_DEF_COMP_LZ4=y"
+            "CONFIG_CRYPTO_ZSTD=y"
+            "CONFIG_LRU_GEN=y"
+            "CONFIG_LRU_GEN_ENABLED=y"
+            "CONFIG_PSI=y"
+            "CONFIG_EROFS_FS=y"
+            "CONFIG_CMA=y"
+            "CONFIG_IKCONFIG_PROC=y"
+          )
+          if [[ "${KERNEL_PROFILE}" == "6.6-emu" ]]; then
+            REQUIRED+=("CONFIG_MODVERSIONS=y" "CONFIG_LTO_NONE=y")
+          else
+            REQUIRED+=("CONFIG_SCHED_CLASS_EXT=y")
+          fi
+          for opt in "${REQUIRED[@]}"; do
+            grep -qx "${opt}" "${CFG}" || {
+              echo "ERROR: Missing required Kconfig option: ${opt}" >&2
+              grep "${opt%%=*}" "${CFG}" || true
+              exit 1
+            }
+            echo "  OK: ${opt}"
+          done
+
+      - name: Compile ARM64 Kernel Image and Image.gz
+        run: |
+          make -C "${RUNNER_TEMP}/kernel-src" \
+            ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+            O="${RUNNER_TEMP}/kernel-out" \
+            -j"$(nproc)" \
+            Image Image.gz
+
+      - name: Verify compiled Image, symbols and package artifact directory
+        run: |
+          mkdir -p "${RUNNER_TEMP}/kernel-dist"
+          cp "${RUNNER_TEMP}/kernel-out/arch/arm64/boot/Image" "${RUNNER_TEMP}/kernel-dist/Image"
+          cp "${RUNNER_TEMP}/kernel-out/arch/arm64/boot/Image.gz" "${RUNNER_TEMP}/kernel-dist/Image.gz"
+          cp "${RUNNER_TEMP}/kernel-out/System.map" "${RUNNER_TEMP}/kernel-dist/System.map"
+          cp "${RUNNER_TEMP}/kernel-out/.config" "${RUNNER_TEMP}/kernel-dist/carnot.config"
+
+          file "${RUNNER_TEMP}/kernel-dist/Image" "${RUNNER_TEMP}/kernel-dist/Image.gz"
+          strings "${RUNNER_TEMP}/kernel-dist/Image" | grep -m1 "Linux version "
+          grep -E " (carnot_notify_touch_boost|carnot_drop_behind_readonce|page_cluster|vm_swappiness|default_recomp)$" \
+            "${RUNNER_TEMP}/kernel-dist/System.map" || true
+          (cd "${RUNNER_TEMP}/kernel-dist" && sha256sum Image Image.gz System.map carnot.config > SHA256SUMS)
+          cat "${RUNNER_TEMP}/kernel-dist/SHA256SUMS"
+          ls -lh "${RUNNER_TEMP}/kernel-dist"
+
+      - name: Upload downloadable ARM64 Kernel artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.profile.outputs.artifact }}
+          path: |
+            ${{ runner.temp }}/kernel-dist/Image
+            ${{ runner.temp }}/kernel-dist/Image.gz
+            ${{ runner.temp }}/kernel-dist/System.map
+            ${{ runner.temp }}/kernel-dist/carnot.config
+            ${{ runner.temp }}/kernel-dist/SHA256SUMS
+          retention-days: 30

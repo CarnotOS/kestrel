@@ -1,0 +1,176 @@
+name: Build CarnotOS Kestrel Project Treble GSI
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'packaging/gsi/**'
+      - 'aosp-patches/**'
+      - '.github/workflows/build-gsi.yml'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'packaging/gsi/**'
+      - 'aosp-patches/**'
+      - '.github/workflows/build-gsi.yml'
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Project Treble GSI target architecture'
+        required: true
+        default: 'treble_arm64_bvN'
+        type: choice
+        options:
+          - treble_arm64_bvN
+          - treble_a64_bvN
+      variant:
+        description: 'GSI software variant'
+        required: true
+        default: 'vanilla'
+        type: choice
+        options:
+          - vanilla
+          - microg
+      release_tag:
+        description: 'Optional GitHub Release tag to attach .img.xz and .sha256 (leave empty for artifact only)'
+        required: false
+        default: ''
+        type: string
+      runner_label:
+        description: 'Self-hosted or cloud Linux x86_64 runner label (>=32 GB RAM, >=350 GB SSD)'
+        required: false
+        default: 'self-hosted'
+        type: string
+      aosp_branch:
+        description: 'AOSP manifest branch'
+        required: false
+        default: 'android-15.0.0_r5'
+        type: string
+      skip_sync:
+        description: 'Skip repo sync on persistent self-hosted runner (faster incremental rebuild)'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  preflight-validate:
+    name: Preflight Validate GSI Overlay, SELinux, Scripts & Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout CarnotOS Kestrel
+        uses: actions/checkout@v4
+
+      - name: Validate build_gsi.sh shell syntax
+        run: |
+          bash -n packaging/gsi/build_gsi.sh
+          if command -v shellcheck >/dev/null 2>&1; then
+            shellcheck -S error packaging/gsi/build_gsi.sh
+          fi
+
+      - name: Validate build-gsi.yml YAML syntax
+        run: |
+          python3 -c "import yaml, pathlib; yaml.safe_load(pathlib.Path('.github/workflows/build-gsi.yml').read_text())"
+
+      - name: Validate Android.bp, SELinux policy, makefiles, patches, and FLASHING.md
+        run: |
+          python3 packaging/gsi/verify_gsi_image.py --check-overlay .
+
+      - name: Run verify_gsi_image.py unit test suite against synthetic staging trees
+        run: |
+          python3 packaging/gsi/verify_gsi_image.py --self-test
+
+      - name: Dry-run vendor/carnot overlay staging for arm64_bvN and a64_bvN
+        run: |
+          STAGE_TMP="$(mktemp -d)"
+          trap 'rm -rf "${STAGE_TMP}"' EXIT
+          ./packaging/gsi/build_gsi.sh --target=treble_arm64_bvN --variant=vanilla --stage-only --work-dir="${STAGE_TMP}/arm64"
+          ./packaging/gsi/build_gsi.sh --target=treble_a64_bvN --variant=microg --stage-only --work-dir="${STAGE_TMP}/a64"
+          test -f "${STAGE_TMP}/arm64/vendor/carnot/Android.bp"
+          test -f "${STAGE_TMP}/arm64/vendor/carnot/carnot_lowram.mk"
+          test -f "${STAGE_TMP}/arm64/vendor/carnot/daemons/carnot-memd/carnot_memd.c"
+          test -f "${STAGE_TMP}/arm64/vendor/carnot/sepolicy/carnot_memd.te"
+          test -f "${STAGE_TMP}/a64/vendor/carnot/treble_a64_bvN.mk"
+          test -f "${STAGE_TMP}/a64/vendor/carnot/microg/microg.mk"
+
+  build-gsi:
+    name: Build ${{ inputs.target }} (${{ inputs.variant }}) Treble GSI
+    needs: preflight-validate
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ${{ inputs.runner_label }}
+    env:
+      GSI_TARGET: ${{ inputs.target }}
+      GSI_VARIANT: ${{ inputs.variant }}
+      AOSP_BRANCH: ${{ inputs.aosp_branch }}
+      GSI_WORK_DIR: /var/tmp/carnot-gsi-aosp
+    steps:
+      - name: Checkout CarnotOS Kestrel
+        uses: actions/checkout@v4
+
+      - name: Check build host capacity and tools
+        run: |
+          uname -a
+          nproc
+          free -h
+          df -h /var/tmp "${GITHUB_WORKSPACE}"
+          for bin in git repo python3 xz; do
+            if ! command -v "${bin}" >/dev/null 2>&1; then
+              echo "ERROR: Missing required build tool: ${bin}" >&2
+              exit 1
+            fi
+          done
+
+      - name: Build bare-metal Carnot Stage 3 APKs if Android SDK is present
+        run: |
+          if [ -n "${ANDROID_HOME:-}" ] && [ -d "${ANDROID_HOME}/build-tools" ]; then
+            for script in \
+              shell/carnot-launcher/build.sh \
+              shell/carnot-ime/build.sh \
+              apps/carnot-files/build.sh \
+              apps/carnot-clock/build.sh \
+              apps/carnot-calc/build.sh \
+              apps/carnot-sysui/build.sh; do
+              if [ -x "${script}" ]; then
+                "${script}"
+              fi
+            done
+          else
+            echo "ANDROID_HOME not set on runner; expecting prebuilt Carnot APKs or build_gsi.sh auto-build."
+          fi
+
+      - name: Build and verify Project Treble GSI system.img
+        run: |
+          EXTRA_ARGS=()
+          if [ "${{ inputs.skip_sync }}" = "true" ]; then
+            EXTRA_ARGS+=(--skip-sync)
+          fi
+          ./packaging/gsi/build_gsi.sh \
+            --target="${GSI_TARGET}" \
+            --variant="${GSI_VARIANT}" \
+            --aosp-branch="${AOSP_BRANCH}" \
+            --work-dir="${GSI_WORK_DIR}" \
+            --out-dir="${GITHUB_WORKSPACE}/dist/gsi" \
+            "${EXTRA_ARGS[@]}"
+
+      - name: Upload GSI image, checksum, and verification report
+        uses: actions/upload-artifact@v4
+        with:
+          name: carnot-kestrel-${{ inputs.target }}-${{ inputs.variant }}
+          retention-days: 14
+          path: |
+            dist/gsi/carnot-kestrel-${{ inputs.target }}-${{ inputs.variant }}.img.xz
+            dist/gsi/carnot-kestrel-${{ inputs.target }}-${{ inputs.variant }}.img.xz.sha256
+            dist/gsi/verify-${{ inputs.target }}-${{ inputs.variant }}.json
+
+      - name: Publish GSI image to GitHub Release (when release_tag is set)
+        if: inputs.release_tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag }}
+          generate_release_notes: true
+          files: |
+            dist/gsi/carnot-kestrel-${{ inputs.target }}-${{ inputs.variant }}.img.xz
+            dist/gsi/carnot-kestrel-${{ inputs.target }}-${{ inputs.variant }}.img.xz.sha256
+            dist/gsi/verify-${{ inputs.target }}-${{ inputs.variant }}.json

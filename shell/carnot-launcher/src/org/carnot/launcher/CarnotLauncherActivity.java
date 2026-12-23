@@ -141,9 +141,11 @@ public final class CarnotLauncherActivity extends Activity {
         dateBattView = new TextView(this);
         dateBattView.setTextColor(Color.rgb(160, 170, 178));
         dateBattView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        dateBattView.setPadding(0, dp(3), 0, dp(3));
+        dateBattView.setOnClickListener(v -> openQuickPanel());
         LinearLayout.LayoutParams dbLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dbLp.bottomMargin = dp(14);
+        dbLp.bottomMargin = dp(12);
         root.addView(dateBattView, dbLp);
 
         // 2. Compact Tappable Carnot Telemetry Pill (calm 1-line default, tap to expand)
@@ -370,6 +372,7 @@ public final class CarnotLauncherActivity extends Activity {
         }
         sortAndRefresh();
         rebuildDock();
+        if (resumed) updateClockAndHud();
     }
 
     private void sortAndRefresh() {
@@ -441,6 +444,11 @@ public final class CarnotLauncherActivity extends Activity {
         } catch (Throwable ignored) {}
     }
 
+    private void openQuickPanel() {
+        AppEntry panel = findByKeyword("org.carnot.sysui");
+        if (panel != null) launchApp(panel);
+    }
+
     private void updateClockAndHud() {
         if (timeFmt == null) timeFmt = new SimpleDateFormat("HH:mm", Locale.getDefault());
         if (dateFmt == null) dateFmt = new SimpleDateFormat("EEE, d MMM", Locale.getDefault());
@@ -455,7 +463,9 @@ public final class CarnotLauncherActivity extends Activity {
         } catch (Throwable ignored) {}
 
         String battStr = (battPct >= 0) ? ("  |  " + battPct + "%") : "";
-        dateBattView.setText(dateFmt.format(now) + battStr + "  |  CarnotOS Kestrel");
+        String suffix = (findByKeyword("org.carnot.sysui") != null)
+                ? "  |  Kestrel  [Panel]" : "  |  CarnotOS Kestrel";
+        dateBattView.setText(dateFmt.format(now) + battStr + suffix);
 
         long totalKb = 0, availKb = 0, swapTotalKb = 0, swapFreeKb = 0;
         try (BufferedReader br = new BufferedReader(new FileReader("/proc/meminfo"))) {
