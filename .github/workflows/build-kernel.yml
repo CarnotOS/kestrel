@@ -116,6 +116,8 @@ jobs:
           chmod +x kernel/apply_patches.sh
           ./kernel/apply_patches.sh --kernel-dir "${RUNNER_TEMP}/kernel-src"
           ./kernel/apply_patches.sh --kernel-dir "${RUNNER_TEMP}/kernel-src" --verify-only
+          git -C "${RUNNER_TEMP}/kernel-src" diff --stat
+          git -C "${RUNNER_TEMP}/kernel-src" diff -- include/linux/sched.h drivers/input/input.c mm/swap.c
 
       - name: Configure ARM64 GKI + CarnotOS fragment and verify .config
         run: |

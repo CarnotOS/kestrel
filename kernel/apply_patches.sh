@@ -2,11 +2,11 @@
 # CarnotOS Kestrel - Resilient Kernel Patch Orchestrator (android15-6.6 & 6.12+)
 #
 # Applies kernel/patches/0001..0004 cleanly to an Android Common Kernel tree:
-#   1. Attempts exact unified-diff application via `git apply` / `patch --fuzz=3`.
+#   1. Attempts strict zero-fuzz unified-diff application via `git apply`.
 #   2. If upstream point-release line/context offsets have drifted (common across
-#      android15-6.6 LTS merges), falls back to an idempotent, C-anchor-verified
-#      surgical patcher that adapts safely to 6.6 and 6.12 kernel APIs
-#      (e.g., deactivate_file_folio vs folio_deactivate, register_sysctl_init).
+#      android15-6.6 LTS merges), falls back directly to an idempotent,
+#      C-anchor-verified surgical patcher (never fuzzy `patch --fuzz=3` that
+#      could misplace declarations inside structs).
 #   3. Verifies every expected CarnotOS symbol/marker is present post-patch.
 #
 # Usage:
@@ -79,7 +79,7 @@ def write_text(path, content):
 
 
 def try_raw_patch(kdir, patch_file):
-    """Try git apply --check / patch --fuzz=3 before falling back to anchor patcher."""
+    """Try strict zero-fuzz git apply only; never use fuzzy patch matching."""
     r = subprocess.run(
         ["git", "apply", "--check", patch_file],
         cwd=kdir, capture_output=True, text=True
@@ -88,18 +88,6 @@ def try_raw_patch(kdir, patch_file):
         if not dry_run:
             subprocess.run(["git", "apply", patch_file], cwd=kdir, check=True)
         return "git-apply"
-
-    r2 = subprocess.run(
-        ["patch", "-p1", "--batch", "--forward", "--fuzz=3", "--dry-run", "-i", patch_file],
-        cwd=kdir, capture_output=True, text=True
-    )
-    if r2.returncode == 0:
-        if not dry_run:
-            subprocess.run(
-                ["patch", "-p1", "--batch", "--forward", "--fuzz=3", "-i", patch_file],
-                cwd=kdir, check=True, stdout=subprocess.DEVNULL
-            )
-        return "patch-fuzz3"
     return None
 
 
@@ -148,9 +136,9 @@ def apply_0001_anchor(kdir):
         mmzone_h = os.path.join(kdir, "include/linux/mmzone.h")
         mmzone_txt = read_text(mmzone_h) if os.path.exists(mmzone_h) else ""
 
-        # Case A: global static unsigned long lru_gen_min_ttl / min_ttl in mm/vmscan.c
+        # Case A: column-0 file-scope global (static) unsigned long lru_gen_min_ttl / min_ttl
         txt_new, n = re.subn(
-            r"(static\s+unsigned\s+long\s+(?:lru_gen_)?min_ttl(?:\s+__read_mostly)?)(?:\s*=\s*[^;]+)?\s*;",
+            r"(?m)^((?:static\s+)?unsigned\s+long\s+(?:lru_gen_)?min_ttl(?:\s+__read_mostly)?)(?:\s*=\s*[^;]+)?\s*;",
             r"\1 = HZ;",
             txt,
             count=1,
@@ -305,10 +293,11 @@ def apply_0003_anchor(kdir):
     core_c = os.path.join(kdir, "kernel/sched/core.c")
     txt = read_text(core_c)
     if "carnot_notify_touch_boost" not in txt:
-        if "#include <linux/timekeeping.h>" not in txt:
-            m_inc = re.search(r"#include\s+<linux/[^\n]+>\n", txt)
-            if m_inc:
-                txt = txt[:m_inc.end()] + "#include <linux/timekeeping.h>\n" + txt[m_inc.end():]
+        for inc in ("#include <linux/timekeeping.h>", "#include <linux/sysctl.h>"):
+            if inc not in txt:
+                m_inc = re.search(r"#include\s+<linux/[^\n]+>\n", txt)
+                if m_inc:
+                    txt = txt[:m_inc.end()] + inc + "\n" + txt[m_inc.end():]
 
         # Check whether ctl_table sentinel {} is used in this kernel tree (6.6 uses {}, 6.12 omits)
         sysctl_h = os.path.join(kdir, "include/linux/sysctl.h")
@@ -392,7 +381,7 @@ def apply_0003_anchor(kdir):
 
         # Now patch return inside uclamp_eff_value()
         m_fn2 = re.search(
-            r"(unsigned\s+long\s+uclamp_eff_value\s*\([^)]+\)\s*\{[\s\S]{0,600}?)"
+            r"((?:inline\s+)?unsigned\s+long\s+uclamp_eff_value\s*\([^)]+\)\s*\{[\s\S]{0,1500}?)"
             r"return\s+(?:\(unsigned\s+long\)\s*)?uc_eff\.value\s*;",
             txt,
         )
@@ -493,14 +482,14 @@ def apply_0004_anchor(kdir):
     txt = read_text(vmscan_c)
     if "CarnotOS: protect mapped VM_EXEC file pages" not in txt:
         m_fcr = re.search(
-            r"(folio_check_references\s*\([\s\S]{0,2500}?)"
+            r"(folio_check_references\s*\([\s\S]{0,4000}?)"
             r"([ \t]*/\*\s*Reclaim if clean[^\n]*\*/\n[ \t]*if\s*\([^\n]*folio_is_file_lru\(folio\)\))",
             txt,
         )
         if not m_fcr:
             # Broader anchor inside folio_check_references right before final FOLIOREF_RECLAIM_CLEAN
             m_fcr = re.search(
-                r"(folio_check_references\s*\([\s\S]{0,2500}?)"
+                r"(folio_check_references\s*\([\s\S]{0,4000}?)"
                 r"([ \t]*if\s*\(referenced_(?:folio|page)\s*&&\s*folio_is_file_lru\(folio\)\))",
                 txt,
             )
@@ -620,7 +609,16 @@ def run_self_test():
                 "\treturn 0;\n"
                 "}\n"
             ),
-            "include/linux/sched.h": "#ifndef _LINUX_SCHED_H\n#define _LINUX_SCHED_H\n#endif\n",
+            "include/linux/sched.h": (
+                "#ifndef _LINUX_SCHED_H\n"
+                "#define _LINUX_SCHED_H\n"
+                "struct task_struct {\n"
+                "#ifdef CONFIG_LOCKDEP\n"
+                "\tint lockdep_depth;\n"
+                "#endif\n"
+                "};\n"
+                "#endif /* _LINUX_SCHED_H */\n"
+            ),
             "include/linux/swap.h": "void deactivate_file_folio(struct folio *folio);\n",
             "drivers/input/input.c": (
                 "#include <linux/mutex.h>\n"
@@ -670,7 +668,10 @@ def run_self_test():
         verify_tree(tmp)
         if read_text(os.path.join(tmp, "kernel/sched/core.c")).count("void carnot_notify_touch_boost") != 1:
             raise RuntimeError("self-test: duplicate insertion detected on idempotency pass")
-        print("[carnot-patches] SELF-TEST PASS (drifted android15-6.6 anchor fallback + idempotency verified)")
+        sched_txt = read_text(os.path.join(tmp, "include/linux/sched.h"))
+        if sched_txt.index("};") > sched_txt.index("carnot_notify_touch_boost"):
+            raise RuntimeError("self-test: carnot_notify_touch_boost misplaced inside struct task_struct!")
+        print("[carnot-patches] SELF-TEST PASS (drifted android15-6.6 anchor fallback + file-scope guard + idempotency verified)")
     finally:
         shutil.rmtree(tmp)
 
