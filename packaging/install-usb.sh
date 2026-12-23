@@ -91,9 +91,9 @@ if [ "${HAS_ROOT}" != "0" ]; then
         echo "[carnot-usb] Root detected! Deploying carnot-memd (${ABI})..."
         adb_run push "${BIN_PATH}" /data/local/tmp/carnot-memd
         if [ "${HAS_ROOT}" = "1" ]; then
-            adb_run shell "chmod 755 /data/local/tmp/carnot-memd; pkill -x carnot-memd 2>/dev/null || true; nohup /data/local/tmp/carnot-memd --grace 5 </dev/null >/data/local/tmp/carnot_memd.log 2>&1 &"
+            adb_run shell "chmod 755 /data/local/tmp/carnot-memd; logcat -G 64K 2>/dev/null || true; sf=\$(pidof surfaceflinger 2>/dev/null); [ -n \"\$sf\" ] && renice -n -10 -p \$sf 2>/dev/null || true; cmd package compile -m speed -f org.carnot.launcher >/dev/null 2>&1 || true; cmd package compile -m speed -f org.carnot.ime >/dev/null 2>&1 || true; pkill -x carnot-memd 2>/dev/null || true; nohup /data/local/tmp/carnot-memd --grace 4 --swappiness 160 --ttl-ms 1500 </dev/null >/data/local/tmp/carnot_memd.log 2>&1 &"
         else
-            adb_run shell "su -c 'chmod 755 /data/local/tmp/carnot-memd; pkill -x carnot-memd 2>/dev/null || true; nohup /data/local/tmp/carnot-memd --grace 5 </dev/null >/data/local/tmp/carnot_memd.log 2>&1 &'"
+            adb_run shell "su -c 'chmod 755 /data/local/tmp/carnot-memd; logcat -G 64K 2>/dev/null || true; pkill -x carnot-memd 2>/dev/null || true; nohup /data/local/tmp/carnot-memd --grace 4 --swappiness 160 --ttl-ms 1500 </dev/null >/data/local/tmp/carnot_memd.log 2>&1 &'"
         fi
         sleep 2
         adb_run shell "cat /data/local/tmp/carnot_memd_status.txt 2>/dev/null || true"

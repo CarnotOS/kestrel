@@ -1,0 +1,38 @@
+From: CarnotOS Project <dev@carnot-os.org>
+Subject: [PATCH] frameworks/base/packages/SystemUI: disable heavy SystemUI subsystems on CarnotOS
+
+Live dumpsys meminfo dissection of Android 15 SystemUI shows 113.9 MB PSS
+(198.5 MB RSS) driven by 1,288 live View objects across 6 ViewRootImpl windows,
+29.1 MB Java heap, 24.0 MB native heap, and 24.1 MB mapped APK resources.
+
+This overlay config disables non-essential SystemUI features on CarnotOS
+(ambient display/doze, lockscreen smartspace, bubble overlays, PIP multi-window
+chrome, screen-record/magnifying overlays, wallpaper blurs) while preserving
+the status bar, notifications, lockscreen, and quick settings.
+
+---
+ packages/SystemUI/res/values/config.xml | 16 ++++++++--------
+ 1 file changed, 8 insertions(+), 8 deletions(-)
+
+diff --git a/packages/SystemUI/res/values/config.xml b/packages/SystemUI/res/values/config.xml
+--- a/packages/SystemUI/res/values/config.xml
++++ b/packages/SystemUI/res/values/config.xml
+@@ -42,14 +42,14 @@
+-    <bool name="config_enableLockScreenRotation">true</bool>
+-    <bool name="config_dozeAlwaysOnDisplayAvailable">true</bool>
+-    <bool name="config_enableVisualQueryAttentionDetection">true</bool>
+-    <bool name="config_communalServiceEnabled">true</bool>
+-    <bool name="config_enableBouncerUserSwitcher">true</bool>
+-    <bool name="config_enableShellDragAndDrop">true</bool>
+-    <bool name="config_pipEnableEnterSplitButton">true</bool>
+-    <bool name="config_enableFullscreenUserSwitcher">true</bool>
++    <bool name="config_enableLockScreenRotation">false</bool>
++    <bool name="config_dozeAlwaysOnDisplayAvailable">false</bool>
++    <bool name="config_enableVisualQueryAttentionDetection">false</bool>
++    <bool name="config_communalServiceEnabled">false</bool>
++    <bool name="config_enableBouncerUserSwitcher">false</bool>
++    <bool name="config_enableShellDragAndDrop">false</bool>
++    <bool name="config_pipEnableEnterSplitButton">false</bool>
++    <bool name="config_enableFullscreenUserSwitcher">false</bool>
+-- 
+2.45.0

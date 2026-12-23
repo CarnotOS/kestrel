@@ -8,6 +8,7 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Color;
+import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.BatteryManager;
@@ -91,6 +92,8 @@ public final class CarnotLauncherActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // RGB_565 halves window surface buffer RAM (2.3 MB vs 4.6 MB per buffer on 720x1600)
+        getWindow().setFormat(PixelFormat.RGB_565);
         loadPins();
 
         LinearLayout root = new LinearLayout(this);
@@ -190,7 +193,10 @@ public final class CarnotLauncherActivity extends Activity {
     protected void onResume() {
         super.onResume();
         resumed = true;
-        loadApps();
+        // Avoid redundant PackageManager IPC storm on every Home press; load once at startup
+        if (allApps.isEmpty()) {
+            loadApps();
+        }
         updateClockAndHud();
         handler.removeCallbacks(uiTicker);
         handler.postDelayed(uiTicker, 5000);

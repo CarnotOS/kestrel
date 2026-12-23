@@ -19,16 +19,19 @@ adb_s shell "pkill -x kestrel-memd 2>/dev/null || true; pkill -x carnot-memd 2>/
 adb_s shell "pm uninstall org.kestrel.launcher >/dev/null 2>&1 || true; pm uninstall org.kestrel.ime >/dev/null 2>&1 || true"
 adb_s shell "rm -f /data/local/tmp/kestrel-memd /data/local/tmp/kestrel_memd_status.txt"
 
-echo "[carnot-deploy] 2/5 Pushing & launching carnot-memd v0.2 (PSI + MGLRU + two-stage MADV_COLD/PAGEOUT)..."
-adb_s push "${REPO_DIR}/daemons/carnot-memd/carnot-memd" /data/local/tmp/carnot-memd
+echo "[carnot-deploy] 2/5 Pushing & launching carnot-memd v0.5 (PSI + MGLRU + full Dalvik VMA Tier-0/1/2 engine)..."
+adb_s push "${REPO_DIR}/daemons/carnot-memd/build/arm64-v8a/carnot-memd" /data/local/tmp/carnot-memd
 adb_s shell "chmod 755 /data/local/tmp/carnot-memd"
-adb_s shell "nohup /data/local/tmp/carnot-memd --grace 5 </dev/null >/data/local/tmp/carnot_memd.log 2>&1 &"
+adb_s shell "logcat -G 64K 2>/dev/null || true; sf=\$(pidof surfaceflinger 2>/dev/null); [ -n \"\$sf\" ] && renice -n -10 -p \$sf 2>/dev/null || true"
+adb_s shell "nohup /data/local/tmp/carnot-memd --grace 4 --swappiness 160 --ttl-ms 1500 </dev/null >/data/local/tmp/carnot_memd.log 2>&1 &"
 sleep 1
 adb_s shell "cat /data/local/tmp/carnot_memd.log"
 
-echo "[carnot-deploy] 3/5 Installing & activating bare-metal Carnot Launcher + Carnot Keyboard..."
+echo "[carnot-deploy] 3/5 Installing, AOT-compiling & activating bare-metal Carnot Launcher + Carnot Keyboard..."
 adb_s install -r -g "${REPO_DIR}/shell/carnot-launcher/build/carnot-launcher.apk" >/dev/null
 adb_s install -r -g "${REPO_DIR}/shell/carnot-ime/build/carnot-ime.apk" >/dev/null
+adb_s shell "cmd package compile -m speed -f org.carnot.launcher >/dev/null 2>&1 || true"
+adb_s shell "cmd package compile -m speed -f org.carnot.ime >/dev/null 2>&1 || true"
 adb_s shell "cmd package set-home-activity org.carnot.launcher/.CarnotLauncherActivity" || true
 adb_s shell "ime enable org.carnot.ime/.CarnotImeService" || true
 adb_s shell "ime set org.carnot.ime/.CarnotImeService" || true

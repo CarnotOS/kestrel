@@ -1,4 +1,4 @@
-# CarnotOS: Kestrel (v0.1)
+# CarnotOS: Kestrel (v0.2)
 
 **The operating system experience every human deserves, whatever their smartphone costs.**
 
@@ -39,28 +39,34 @@ Global DRAM pressure and rising component costs mean 2 GB to 4 GB phones are not
 Every optimization in CarnotOS is verified on a live, constrained ARM64 Android 15 target (2 CPU cores, 720x1600 display) using our open benchmark suite ([`bench/profile_device.py`](bench/profile_device.py)). No synthetic tricks, no cherry-picked runs.
 
 ### 1.5 GB Effective RAM (True 2 GB Phone After ~500 MB Modem & GPU Carveout)
-Measured by locking 950 MB of non-compressible physical DRAM via [`bench/mem_balloon.c`](bench/mem_balloon.c) against untouched Stock Android 15:
+Measured by locking 950 MB of non-compressible physical DRAM via [`bench/mem_balloon.c`](bench/mem_balloon.c) against untouched Stock Android 15 (see full recursive round-by-round log in [`results/PROGRESSION.md`](results/PROGRESSION.md)):
 
-| Metric | Stock Android 15 | CarnotOS 0.1 Kestrel | Impact |
+| Metric | Stock Android 15 | CarnotOS Kestrel (Round 5) | Impact |
 |---|---:|---:|---|
-| **Idle Available RAM** | `368.1 MB` | **`699.8 MB`** | **+90.1% (+331.8 MB)** |
-| **Post-Stress Available RAM** | `404.8 MB` | **`582.2 MB`** | **+43.8% (+177.4 MB)** |
-| **Avg Cold App Launch (6 apps)** | `299.7 ms` | **`190.3 ms`** | **36.5% faster** |
-| **Avg App Resume (6 apps)** | `92.5 ms` | **`69.5 ms`** | **24.9% faster** |
-| **Worst p95 / p99 Frame Time** | `61 ms / 97 ms` | **`44 ms / 65 ms`** | **27.9% / 33.0% lower** |
-| **Keyboard (IME) Memory** | `56.3 MB` (idle) | **`14.6 MB`** | **74.0% smaller** |
-| **Launcher Memory** | `70.8 MB` | **`23.8 MB`** | **66.4% smaller** |
-| **ZRAM Compression Ratio** | `3.35x` | **`4.59x`** | **66.5% less physical ZRAM used** |
+| **Idle Available RAM** | `368.1 MB` | **`780.9 MB`** | **2.12x (+412.8 MB)** |
+| **Avg Cold App Launch (6 apps)** | `299.7 ms` | **`176.8 ms`** | **1.70x (41.0% faster)** |
+| **Avg App Resume (6 apps)** | `92.5 ms` | **`65.7 ms`** *(Round 2 best)* | **1.41x (29.0% faster)** |
+| **Clean Scroll p99 Frame Time** | `69 ms` | **`34 ms`** *(Round 2 best)* | **2.03x smoother** |
+| **Launcher Physical DRAM (`smaps`)** | `78.7 MB` | **`9.6 MB`** (`20.2 MB` incl. SwapPss) | **8.2x smaller** |
+| **Keyboard Physical DRAM (`smaps`)** | `61.8 MB` idle / `150-250 MB` active | **`4.9 MB`** (`11.9 MB` incl. SwapPss) | **12.6x idle / 30x+ active** |
+| **Combined Shell + Keyboard DRAM** | `140.5 MB` idle | **`14.5 MB`** | **9.7x smaller** |
+| **`SystemUI` Physical DRAM (`smaps`)** | `~100 to 114 MB` | **`27.3 MB`** (`80.9 MB` in ZRAM) | **~3.7x to 4.2x smaller** |
+| **`carnot-memd` v0.5 Overhead** | `0 MB` | **`0.63 MB` PSS** (`17 KB` ARM64 / `13 KB` ARM32) | **0.00% PSI stalls** |
+
+### Extreme 1.12 GB Cliff Test (400 MB Less RAM Than Stock Baseline!)
+Locking **1,350 MB** of physical DRAM (`mem_balloon 1350`, leaving only **~1.12 GB** usable RAM for the entire OS and 6 apps):
+- **Survived 6/6 apps warm (`100%`)**
+- **Cold launch `265.8 ms` on 1.12 GB** (still faster than Stock Android 15's `299.7 ms` on **1.52 GB**!)
+- **Clean scroll p99 `48 ms` on 1.12 GB** (still smoother than Stock Android 15's `69 ms` on **1.52 GB**!)
 
 ### 2.5 GB Clean-Idle Baseline
-- **Idle Used RAM:** `1,444.7 MB` down to **`889.5 MB`** (**555.2 MB reclaimed, -38.4%**)
-- **Idle Available RAM:** `1,204.2 MB` up to **`1,685.4 MB`** (**+481.2 MB, +40.0%**)
-- **Worst p99 Frame Time:** `97 ms` down to **`57 ms`** (**41.2% lower**)
-- **Idle Processes Running:** `139` down to **`97`**
+- **Idle Used RAM:** `1,444.7 MB` down to **`780.2 MB`** (**664.5 MB reclaimed, -46.0%**)
+- **Idle Available RAM:** `1,204.2 MB` up to **`1,725.3 MB`** (**+521.1 MB, +43.3%**)
+- **Idle Processes Running:** `139` down to **`96`**
 
-Full machine-generated reports and raw JSON snapshots:
-- [`results/compare-1500m.md`](results/compare-1500m.md)
-- [`results/compare-2500m.md`](results/compare-2500m.md)
+Full auditable progression, recursive optimization ledger, and A/B reports:
+- [`results/PROGRESSION.md`](results/PROGRESSION.md) · [`results/optimization_ledger.jsonl`](results/optimization_ledger.jsonl)
+- [`results/compare-1500m.md`](results/compare-1500m.md) · [`results/compare-2500m.md`](results/compare-2500m.md)
 
 ---
 

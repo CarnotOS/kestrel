@@ -7,8 +7,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 DIST_DIR="${REPO_DIR}/dist"
 STAGE="${DIST_DIR}/module_stage"
-VERSION="${VERSION:-v0.1.1-kestrel}"
-VERSION_CODE="${VERSION_CODE:-101}"
+VERSION="${VERSION:-v0.2.0-kestrel}"
+VERSION_CODE="${VERSION_CODE:-200}"
 
 rm -rf "${STAGE}"
 mkdir -p \
@@ -115,11 +115,11 @@ cat > "${STAGE}/post-fs-data.sh" <<'EOF'
 #!/system/bin/sh
 # Early kernel VM physics before userspace memory pressure builds
 [ -w /sys/kernel/mm/lru_gen/enabled ] && echo 7 > /sys/kernel/mm/lru_gen/enabled 2>/dev/null
-[ -w /sys/kernel/mm/lru_gen/min_ttl_ms ] && echo 1000 > /sys/kernel/mm/lru_gen/min_ttl_ms 2>/dev/null
+[ -w /sys/kernel/mm/lru_gen/min_ttl_ms ] && echo 1500 > /sys/kernel/mm/lru_gen/min_ttl_ms 2>/dev/null
 [ -w /proc/sys/vm/page-cluster ] && echo 0 > /proc/sys/vm/page-cluster 2>/dev/null
-[ -w /proc/sys/vm/swappiness ] && echo 100 > /proc/sys/vm/swappiness 2>/dev/null
-[ -w /proc/sys/vm/vfs_cache_pressure ] && echo 80 > /proc/sys/vm/vfs_cache_pressure 2>/dev/null
-[ -w /proc/sys/vm/watermark_scale_factor ] && echo 125 > /proc/sys/vm/watermark_scale_factor 2>/dev/null
+[ -w /proc/sys/vm/swappiness ] && (echo 160 > /proc/sys/vm/swappiness 2>/dev/null || echo 100 > /proc/sys/vm/swappiness 2>/dev/null)
+[ -w /proc/sys/vm/vfs_cache_pressure ] && echo 70 > /proc/sys/vm/vfs_cache_pressure 2>/dev/null
+[ -w /proc/sys/vm/watermark_scale_factor ] && echo 150 > /proc/sys/vm/watermark_scale_factor 2>/dev/null
 EOF
 
 cat > "${STAGE}/service.sh" <<'EOF'
@@ -139,9 +139,16 @@ settings put global cached_apps_freezer enabled 2>/dev/null
 device_config put activity_manager use_freezer true 2>/dev/null
 device_config put activity_manager freeze_debounce_timeout 4000 2>/dev/null
 
-# Launch persistent carnot-memd daemon
+# Shrink logd ring buffer, boost SurfaceFlinger frame-pacing priority, compile tiny Carnot shell/IME to native ARM
+logcat -G 64K 2>/dev/null || true
+sf_pid="$(pidof surfaceflinger 2>/dev/null)"
+[ -n "${sf_pid}" ] && renice -n -10 -p "${sf_pid}" 2>/dev/null || true
+cmd package compile -m speed -f org.carnot.launcher >/dev/null 2>&1 || true
+cmd package compile -m speed -f org.carnot.ime >/dev/null 2>&1 || true
+
+# Launch persistent carnot-memd v0.5 daemon (full Dalvik VMA walk + Tier-0A compaction)
 pkill -x carnot-memd 2>/dev/null || true
-nohup "${MODDIR}/system/bin/carnot-memd" --grace 5 </dev/null >/data/local/tmp/carnot_memd.log 2>&1 &
+nohup "${MODDIR}/system/bin/carnot-memd" --grace 4 --swappiness 160 --ttl-ms 1500 </dev/null >/data/local/tmp/carnot_memd.log 2>&1 &
 EOF
 
 OUT_ZIP="${DIST_DIR}/carnot-kestrel-module.zip"
