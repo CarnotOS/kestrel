@@ -1,12 +1,11 @@
 diff --git a/services/java/com/android/server/SystemServer.java b/services/java/com/android/server/SystemServer.java
-index 92dbf63b3..0694052c6 100644
 --- a/services/java/com/android/server/SystemServer.java
 +++ b/services/java/com/android/server/SystemServer.java
 @@ -472,6 +472,10 @@ public final class SystemServer implements Dumpable {
      private static final int DEFAULT_SYSTEM_THEME =
              com.android.internal.R.style.Theme_DeviceDefault_System;
  
-+    /** CarnotOS: prune high-overhead optional ambient/ML/dream services */
++    /** CarnotOS: prune high-overhead optional ambient/ML services (keep DreamManagerService for SystemUI) */
 +    private static final boolean CARNOT_MINIMAL_SERVICES =
 +            SystemProperties.getBoolean("ro.carnot.minimal_services", true);
 +
@@ -61,20 +60,3 @@ index 92dbf63b3..0694052c6 100644
              }
  
              // System Speech Recognition Service
-@@ -2550,9 +2562,13 @@ public final class SystemServer implements Dumpable {
-             t.traceEnd();
- 
-             // Dreams (interactive idle-time views, a/k/a screen savers, and doze mode)
--            t.traceBegin("StartDreamManager");
--            mSystemServiceManager.startService(DreamManagerService.class);
--            t.traceEnd();
-+            if (!CARNOT_MINIMAL_SERVICES) {
-+                t.traceBegin("StartDreamManager");
-+                mSystemServiceManager.startService(DreamManagerService.class);
-+                t.traceEnd();
-+            } else {
-+                Slog.i(TAG, "CarnotOS: skipped DreamManagerService");
-+            }
- 
-             t.traceBegin("AddGraphicsStatsService");
-             ServiceManager.addService(GraphicsStatsService.GRAPHICS_STATS_SERVICE,

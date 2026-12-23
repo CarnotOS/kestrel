@@ -55,6 +55,10 @@ public final class CarnotLauncherActivity extends Activity {
 
     private static final String PREFS_NAME = "carnot_shell_prefs";
     private static final String KEY_PINS = "pinned_pkgs";
+    private static final String[] STATUS_PATHS = {
+        "/data/misc/carnot/status.txt",
+        "/data/local/tmp/carnot_memd_status.txt"
+    };
     private static final int MSG_TICK = 1;
     private static final int MSG_RELOAD = 2;
 
@@ -481,22 +485,27 @@ public final class CarnotLauncherActivity extends Activity {
         String reclaimed = "0", coldOps = "0", psiSome = "0.00", memdRss = "?", frozen = "0";
         long sysuiDramKb = -1L, gmsDramKb = -1L;
         String fgBoosted = "--";
-        try (BufferedReader br = new BufferedReader(new FileReader("/data/local/tmp/carnot_memd_status.txt"))) {
-            String line;
-            while ((line = br.readLine()) != null) {
-                if (line.startsWith("reclaimed_phys_mb=")) reclaimed = line.substring(18).trim();
-                else if (line.startsWith("stage1_cold_ops=")) coldOps = line.substring(16).trim();
-                else if (line.startsWith("psi_some_avg10=")) psiSome = line.substring(15).trim();
-                else if (line.startsWith("self_rss_kb=")) memdRss = line.substring(12).trim();
-                else if (line.startsWith("frozen_active=")) frozen = line.substring(14).trim();
-                else if (line.startsWith("sysui_dram_kb=")) sysuiDramKb = parseLongSafe(line.substring(14), -1L);
-                else if (line.startsWith("gms_dram_kb=")) gmsDramKb = parseLongSafe(line.substring(12), -1L);
-                else if (line.startsWith("fg_boosted_threads=")) {
-                    String s = line.substring(19).trim();
-                    if (!s.isEmpty()) fgBoosted = s;
+        for (String path : STATUS_PATHS) {
+            try (BufferedReader br = new BufferedReader(new FileReader(path))) {
+                String line;
+                boolean any = false;
+                while ((line = br.readLine()) != null) {
+                    any = true;
+                    if (line.startsWith("reclaimed_phys_mb=")) reclaimed = line.substring(18).trim();
+                    else if (line.startsWith("stage1_cold_ops=")) coldOps = line.substring(16).trim();
+                    else if (line.startsWith("psi_some_avg10=")) psiSome = line.substring(15).trim();
+                    else if (line.startsWith("self_rss_kb=")) memdRss = line.substring(12).trim();
+                    else if (line.startsWith("frozen_active=")) frozen = line.substring(14).trim();
+                    else if (line.startsWith("sysui_dram_kb=")) sysuiDramKb = parseLongSafe(line.substring(14), -1L);
+                    else if (line.startsWith("gms_dram_kb=")) gmsDramKb = parseLongSafe(line.substring(12), -1L);
+                    else if (line.startsWith("fg_boosted_threads=")) {
+                        String s = line.substring(19).trim();
+                        if (!s.isEmpty()) fgBoosted = s;
+                    }
                 }
-            }
-        } catch (Throwable ignored) {}
+                if (any) break;
+            } catch (Throwable ignored) {}
+        }
 
         long totalMb = totalKb / 1024;
         long availMb = availKb / 1024;

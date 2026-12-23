@@ -176,12 +176,93 @@ static void test_sched_ext_parser(void) {
     assert(!parse_sched_ext_state(NULL));
 }
 
+static void test_status_path_and_permissions(void) {
+    bool dry_run = false;
+
+    /* 1. Default status path must preserve Magisk/overlay/bench backward compatibility */
+    assert(strcmp(g_status_path, "/data/local/tmp/carnot_memd_status.txt") == 0);
+
+    /* 2. CLI parsing: --status-path <path> */
+    char *argv_split[] = {
+        "carnot-memd", "--status-path", "/data/misc/carnot/status.txt", "--dry-run-self-test"
+    };
+    parse_cli_args(4, argv_split, &dry_run);
+    assert(dry_run);
+    assert(strcmp(g_status_path, "/data/misc/carnot/status.txt") == 0);
+    assert(run_builtin_self_tests() == 0);
+
+    /* 3. CLI parsing: --status-path=<path> */
+    char *argv_eq[] = {
+        "carnot-memd", "--status-path=/data/local/tmp/custom_status.txt"
+    };
+    parse_cli_args(2, argv_eq, &dry_run);
+    assert(!dry_run);
+    assert(strcmp(g_status_path, "/data/local/tmp/custom_status.txt") == 0);
+
+    /* 4. Reject empty and oversized status paths safely */
+    char too_long[STATUS_PATH_MAX + 32];
+    memset(too_long, 'a', sizeof(too_long) - 1);
+    too_long[0] = '/';
+    too_long[sizeof(too_long) - 1] = '\0';
+    assert(!set_status_path(""));
+    assert(!set_status_path(NULL));
+    assert(!set_status_path(too_long));
+    assert(strcmp(g_status_path, "/data/local/tmp/custom_status.txt") == 0);
+
+    char small_buf[12];
+    assert(!format_status_tmp_path("/data/misc/carnot/status.txt", small_buf, sizeof(small_buf)));
+
+    /* 5. Atomic write (<status_path>.tmp -> chmod 0644 -> rename) under strict umask 0077 */
+    char dir_tmpl[] = "/tmp/carnot_memd_test_XXXXXX";
+    char *dir = mkdtemp(dir_tmpl);
+    assert(dir != NULL);
+
+    char target_path[STATUS_PATH_MAX];
+    char tmp_path[STATUS_PATH_MAX + 8];
+    int n = snprintf(target_path, sizeof(target_path), "%s/status.txt", dir);
+    assert(n > 0 && (size_t)n < sizeof(target_path));
+    assert(format_status_tmp_path(target_path, tmp_path, sizeof(tmp_path)));
+
+    char *argv_live[] = { "carnot-memd", "--status-path", target_path };
+    parse_cli_args(3, argv_live, &dry_run);
+    assert(strcmp(g_status_path, target_path) == 0);
+
+    mode_t old_umask = umask(0077);
+    const char *payload = "release=CarnotOS-Kestrel\ndaemon_version=0.7\n";
+    bool ok = write_status_atomic(g_status_path, payload, strlen(payload));
+    umask(old_umask);
+    assert(ok);
+
+    /* Temp file must be atomically renamed away */
+    struct stat st;
+    assert(stat(tmp_path, &st) != 0);
+
+    /* Final status file must exist with exact 0644 permissions despite 0077 umask */
+    assert(stat(target_path, &st) == 0);
+    assert((st.st_mode & 0777) == 0644);
+    assert((size_t)st.st_size == strlen(payload));
+
+    char read_buf[128] = {0};
+    int fd = open(target_path, O_RDONLY);
+    assert(fd >= 0);
+    ssize_t r = read(fd, read_buf, sizeof(read_buf) - 1);
+    close(fd);
+    assert(r == (ssize_t)strlen(payload));
+    assert(strcmp(read_buf, payload) == 0);
+
+    /* Cleanup and restore default path */
+    assert(unlink(target_path) == 0);
+    assert(rmdir(dir) == 0);
+    assert(set_status_path(DEFAULT_STATUS_PATH));
+}
+
 int main(void) {
     assert(run_builtin_self_tests() == 0);
     test_smaps_rollup_parser();
     test_cpu_mask_split();
     test_process_classifiers();
     test_sched_ext_parser();
-    printf("[test_memd] ALL PASS (smaps_rollup, cpu_mask_split, classifiers, sched_ext)\n");
+    test_status_path_and_permissions();
+    printf("[test_memd] ALL PASS (smaps_rollup, cpu_mask_split, classifiers, sched_ext, status_path_0644)\n");
     return 0;
 }

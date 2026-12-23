@@ -45,6 +45,10 @@ import java.util.Locale;
 public final class CarnotPanelActivity extends Activity {
 
     private static final int MSG_TICK = 1;
+    private static final String[] STATUS_PATHS = {
+        "/data/misc/carnot/status.txt",
+        "/data/local/tmp/carnot_memd_status.txt"
+    };
     private static final int COL_CARD = Color.rgb(18, 22, 26);
     private static final int COL_CARD_ACTIVE = Color.rgb(20, 42, 34);
     private static final int COL_MINT = Color.rgb(120, 224, 172);
@@ -358,15 +362,20 @@ public final class CarnotPanelActivity extends Activity {
 
         String psi = "--", fgBoost = "--";
         long sysuiKb = -1L, gmsKb = -1L;
-        try (BufferedReader br = new BufferedReader(new FileReader("/data/local/tmp/carnot_memd_status.txt"))) {
-            String line;
-            while ((line = br.readLine()) != null) {
-                if (line.startsWith("psi_some_avg10=")) psi = line.substring(15).trim();
-                else if (line.startsWith("sysui_dram_kb=")) sysuiKb = parseLong(line.substring(14), -1L);
-                else if (line.startsWith("gms_dram_kb=")) gmsKb = parseLong(line.substring(12), -1L);
-                else if (line.startsWith("fg_boosted_threads=")) fgBoost = line.substring(19).trim();
-            }
-        } catch (Throwable ignored) {}
+        for (String path : STATUS_PATHS) {
+            try (BufferedReader br = new BufferedReader(new FileReader(path))) {
+                String line;
+                boolean any = false;
+                while ((line = br.readLine()) != null) {
+                    any = true;
+                    if (line.startsWith("psi_some_avg10=")) psi = line.substring(15).trim();
+                    else if (line.startsWith("sysui_dram_kb=")) sysuiKb = parseLong(line.substring(14), -1L);
+                    else if (line.startsWith("gms_dram_kb=")) gmsKb = parseLong(line.substring(12), -1L);
+                    else if (line.startsWith("fg_boosted_threads=")) fgBoost = line.substring(19).trim();
+                }
+                if (any) break;
+            } catch (Throwable ignored) {}
+        }
 
         long availMb = availKb / 1024;
         long totalMb = totalKb / 1024;

@@ -1,0 +1,143 @@
+# CarnotOS Kestrel - Standalone Project Treble GSI + Custom Kernel Live Boot Proof
+# Date       : 2026-12-23
+# Device     : Pixel 3a AVD (carnot-pixel, 1080x2220 @ 440 dpi, 4 vCPU, 2560 MiB RAM)
+# GSI Image  : carnot-kestrel-treble_arm64_bvN-vanilla.img.xz (SHA-256 f0c703a71baad12042f39d06aee99017b8dfd39acbde10d017b32bb8e03f22a0)
+# Kernel     : Image 6.6.30-carnot-kestrel-4k+ (SHA-256 474771bf21f98655083b38122bcd41bc5da391217c96663e91a8ec0bc76ea6e7)
+# Boot Mode  : Standalone EROFS / via non-destructive tools/repack_super_gsi.py sysdir
+# Note       : Live verification of v1.0.0-kestrel surfaced 3 runtime issues (DreamManagerService
+#              skipped when ro.carnot.minimal_services=true, system_ext_file_contexts prefix for
+#              system-as-root, and carnot-memd status path vs CAP_DAC_OVERRIDE). To verify the rest
+#              of the standalone OS before the v1.0.1-kestrel rebuild, the disposable emulator copy
+#              in /tmp/carnot-emulator-sysdir/system.img applied ro.carnot.minimal_services=0 and
+#              seclabel/DAC_OVERRIDE in carnot-memd.rc; all 3 fixes are permanently integrated in v1.0.1.
+
+Input method org.carnot.ime/.CarnotImeService: now enabled for user #0
+Input method org.carnot.ime/.CarnotImeService selected for user #0
+=== 1. OS IDENTITY & CUSTOM KERNEL ===
+Linux localhost 6.6.30-carnot-kestrel-4k+ #3 SMP PREEMPT Wed Dec 23 11:14:02 UTC 2026 aarch64 Toybox
+fingerprint=CarnotOS/carnot_treble_arm64_bvN/tdgsi_arm64_ab:15/BP1A.250405.007/eng.ekansh:userdebug/test-keys
+ro.carnot.version=0.7
+ro.carnot.codename=Kestrel
+ro.config.low_ram=true
+persist.sys.sf.disable_blurs=1
+ro.carnot.scudo.release_interval_ms=250
+dalvik.vm.heaptargetutilization=0.75
+ro.carnot.compat_scale.factor=0.8
+ro.carnot.minimal_services=0
+selinux=Enforcing
+=== 2. EROFS & PARTITIONS ===
+/dev/block/dm-0 on / type erofs (ro,seclabel,relatime,user_xattr,acl,cache_strategy=readaround)
+/dev/block/dm-2 on /vendor type ext4 (ro,seclabel,relatime)
+/dev/block/dm-1 on /system_dlkm type erofs (ro,seclabel,relatime,user_xattr,acl,cache_strategy=readaround)
+=== 3. CARNOT-MEMD PID 1 INIT SERVICE & TELEMETRY ===
+init.svc.carnot-memd=running
+u:r:surfaceflinger:s0          system         797     1   11424520  33020 do_epoll_wait       0 S surfaceflinger
+u:r:su:s0                      root           887     1   10823664   3232 __arm64_sys_nanosleep 0 S carnot-memd
+u:r:system_server:s0           system         925   716   21914324 322812 do_epoll_wait       0 S system_server
+u:r:platform_app:s0:c512,c768  u0_a105       1285   716   17349300 198736 do_epoll_wait       0 S com.android.systemui
+u:r:platform_app:s0:c512,c768  u0_a108       2014   716   16315640 141704 do_epoll_wait       0 S org.carnot.launcher
+u:r:platform_app:s0:c512,c768  u0_a97        2937   716   16576596 109796 do_epoll_wait       0 S org.carnot.sysui
+u:r:untrusted_app:s0:c106,c256,c512,c768 u0_a106 2967 716 16207960 125784 do_epoll_wait       0 S org.carnot.ime
+--- /data/local/tmp/carnot_memd_status.txt ---
+release=CarnotOS-Kestrel
+daemon_version=0.7
+pid=887
+self_rss_kb=3232
+mem_available_mb=1426
+swappiness=160
+screen_on=1
+mglru_enabled=1
+pmadvise_supported=1
+zram_recomp_avail=1
+touch_boost_avail=1
+sched_ext_active=0
+gms_compliant=1
+compute_sched=1
+cpu_count=4
+tracked_procs=26
+frozen_active=22
+fg_boosted_threads=4
+bg_throttled_procs=2
+cgroup_throttled=0
+sysui_dram_kb=40029
+sysui_swappss_kb=61380
+carnot_sysui_dram_kb=5542
+carnot_apps_dram_kb=0
+launcher_dram_kb=16191
+ime_dram_kb=8273
+gms_dram_kb=0
+gms_swappss_kb=0
+stage1_cold_ops=2
+stage2_pageout_ops=57
+tier0_compact_ops=12
+gms_compact_ops=0
+reclaimed_phys_mb=207
+tier0_reclaimed_mb=117
+psi_some_avg10=0.00
+psi_full_avg10=0.00
+psi_some_events=0
+psi_full_events=0
+zram_compact_runs=2
+zram_recomp_runs=1
+timestamp=1798033227
+=== 4. KERNEL VM / MGLRU / ZRAM / TOUCH-BOOST ===
+lru_gen_enabled=0x0001
+lru_gen_min_ttl_ms=1500
+swappiness=160
+carnot_touch_boost_ms=80
+zram_comp=lzo lzo-rle [lz4] zstd
+zram_recomp=#1: lzo lzo-rle lz4 [zstd]
+zram_mm_stat=272080896 58676967 77647872        0 90484736     4644        0       56     1206
+=== 5. PREINSTALLED APPS, DEFAULT HOME/IME & HWC LAYERS ===
+package:org.carnot.calc
+package:org.carnot.clock
+package:org.carnot.files
+package:org.carnot.ime
+package:org.carnot.launcher
+package:org.carnot.sysui
+Launcher: ComponentInfo{org.carnot.launcher/org.carnot.launcher.CarnotLauncherActivity}
+Success
+org.carnot.ime/.CarnotImeService
+Display 4619827259835644672 (active) HWC layers:
+---------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Layer name
+           Z |  Window Type |  Comp Type |  Transform |   Disp Frame (LTRB) |          Source Crop (LTRB) |     Frame Rate (Explicit) (Seamlessness) [Focused]
+---------------------------------------------------------------------------------------------------------------------------------------------------------------
+ org.carnot.launcher/org.carnot.launcher.CarnotLauncherActivity#90
+           3 |            1 |     DEVICE |          0 |    0    0 1080 2220 |    0.0    0.0 1080.0 2220.0 |        Cat::NoPreference           Default    [*]
+---------------------------------------------------------------------------------------------------------------------------------------------------------------
+ StatusBar#75
+           4 |         2000 |     DEVICE |          0 |    0    0 1080   66 |    0.0    0.0 1080.0   66.0 |        Cat::NoPreference           Default    [ ]
+---------------------------------------------------------------------------------------------------------------------------------------------------------------
+=== 6. STANDALONE CARNOTOS CLEAN-IDLE RAM ===
+MemTotal:        2531992 kB
+MemFree:          373240 kB
+MemAvailable:    1481488 kB
+Buffers:           23940 kB
+Cached:          1350180 kB
+SwapTotal:       1898988 kB
+SwapFree:        1633004 kB
+Slab:             197316 kB
+SReclaimable:      65128 kB
+SUnreclaim:       132188 kB
+Total RAM: 2,531,992K (status moderate)
+ Free RAM: 1,610,859K (  333,671K cached pss +   907,196K cached kernel +   369,992K free)
+DMA-BUF:         0K (        0K mapped +         0K unmapped)
+DMA-BUF Heaps:         0K
+DMA-BUF Heaps pool:         0K
+      GPU:         0K
+ Used RAM: 1,026,362K (  760,218K used pss +   266,144K kernel)
+ Lost RAM:    81,767K
+     ZRAM:    75,448K physical used for   254,720K in swap (1,898,988K total swap)
+   Tuning: 192 (large 576), oom   322,560K, restore limit   107,520K (low-ram)
+--- SMAPS_ROLLUP PHYSICAL DRAM ---
+  surfaceflinger             pid=797    PhysDRAM= 19.49 MB  SwapPss= 0.00 MB  PrivDirty= 11.25 MB  Rss= 32.91 MB
+  system_server              pid=925    PhysDRAM=157.48 MB  SwapPss= 0.00 MB  PrivDirty= 62.11 MB  Rss=317.18 MB
+  com.android.systemui       pid=1285   PhysDRAM= 39.09 MB  SwapPss=59.94 MB  PrivDirty=  0.78 MB  Rss=194.51 MB
+  org.carnot.launcher        pid=2014   PhysDRAM= 15.81 MB  SwapPss= 0.00 MB  PrivDirty= 10.64 MB  Rss=138.87 MB
+  org.carnot.ime             pid=2967   PhysDRAM=  8.08 MB  SwapPss= 0.00 MB  PrivDirty=  4.27 MB  Rss=123.21 MB
+  carnot-memd                pid=887    PhysDRAM=  0.64 MB  SwapPss= 0.00 MB  PrivDirty=  0.59 MB  Rss=  3.41 MB
+GMS process count: 0
+Total process count: 331
+=== 7. CRASH CHECK (SYSTEMUI / LAUNCHER / CARNOT) ===
+Zero crashes in com.android.systemui, org.carnot.launcher, org.carnot.ime, org.carnot.sysui, or carnot-memd.

@@ -58,6 +58,11 @@ EXPECTED_PATCHES = [
     "0006-frameworks-base-compat-scale-policy.patch",
 ]
 
+REQUIRED_STATUS_PATH_FLAGS = (
+    "--status-path /data/misc/carnot/status.txt",
+    "--status-path=/data/misc/carnot/status.txt",
+)
+
 # ELF constants
 ELF_MAGIC = b"\x7fELF"
 ELFCLASS32 = 1
@@ -109,6 +114,89 @@ class VerificationReport:
 
 def strip_hash_comments(text: str) -> str:
     return "\n".join(line.split("#", 1)[0] for line in text.splitlines())
+
+
+def file_contexts_matches_memd(fc_text: str) -> Tuple[bool, str]:
+    """Verify file_contexts labels both /system_ext/bin/carnot-memd and /system/system_ext/bin/carnot-memd."""
+    targets = (
+        "/system_ext/bin/carnot-memd",
+        "/system/system_ext/bin/carnot-memd",
+    )
+    matched_targets = set()
+    matched_patterns: List[str] = []
+    for raw_line in strip_hash_comments(fc_text).splitlines():
+        parts = raw_line.strip().split()
+        if len(parts) < 2:
+            continue
+        regex_str = parts[0]
+        label = parts[-1]
+        if label != "u:object_r:carnot_memd_exec:s0":
+            continue
+        try:
+            rx = re.compile(regex_str)
+        except re.error:
+            continue
+        hit = False
+        for t in targets:
+            if rx.fullmatch(t):
+                matched_targets.add(t)
+                hit = True
+        if hit:
+            matched_patterns.append(regex_str)
+
+    missing = [t for t in targets if t not in matched_targets]
+    if not missing:
+        return True, f"carnot_memd_exec matches both system_ext and system/system_ext ({', '.join(matched_patterns)})"
+    return False, f"file_contexts carnot_memd_exec does not match: {', '.join(missing)}"
+
+
+def parse_erofs_xattr_selinux(dump_output: str) -> Optional[str]:
+    """Extract security.selinux value from dump.erofs -e output."""
+    m = re.search(r"security\.selinux\s*[:=]\s*([^\s,\x00]+)", dump_output)
+    return m.group(1) if m else None
+
+
+def verify_erofs_memd_xattr(image_path: Path) -> Optional[Tuple[bool, str]]:
+    """
+    When image_path is a real EROFS image and dump.erofs is available, verify
+    /system/system_ext/bin/carnot-memd (or /system_ext/bin/carnot-memd) carries
+    security.selinux=u:object_r:carnot_memd_exec:s0.
+    Returns None if not a valid full EROFS image or dump.erofs is unavailable.
+    """
+    if not shutil.which("dump.erofs"):
+        return None
+    sb_proc = subprocess.run(
+        ["dump.erofs", str(image_path)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=False,
+    )
+    if sb_proc.returncode != 0:
+        return None
+
+    last_err = ""
+    for candidate_path in ("/system/system_ext/bin/carnot-memd", "/system_ext/bin/carnot-memd"):
+        proc = subprocess.run(
+            ["dump.erofs", "-e", f"--path={candidate_path}", str(image_path)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            last_err = (proc.stderr or proc.stdout).strip()
+            continue
+        combined = proc.stdout + "\n" + proc.stderr
+        label = parse_erofs_xattr_selinux(combined)
+        if label == "u:object_r:carnot_memd_exec:s0":
+            return True, f"EROFS xattr OK: {candidate_path} -> {label}"
+        return (
+            False,
+            f"EROFS xattr mismatch at {candidate_path}: got {label!r}, expected 'u:object_r:carnot_memd_exec:s0'",
+        )
+
+    return False, f"carnot-memd not found via dump.erofs -e ({last_err or 'missing path'})"
 
 
 def find_first_existing(base: Path, candidates: List[str]) -> Optional[Path]:
@@ -260,8 +348,9 @@ def verify_staging_tree(
         rc_text = strip_hash_comments(memd_rc.read_text(encoding="utf-8", errors="replace"))
         has_service = "service carnot-memd /system_ext/bin/carnot-memd" in rc_text
         has_class = "class late_start" in rc_text
+        has_status_path = any(flag in rc_text for flag in REQUIRED_STATUS_PATH_FLAGS)
         has_dac_override = "DAC_OVERRIDE" in rc_text
-        if has_service and has_class and not has_dac_override:
+        if has_service and has_class and has_status_path and not has_dac_override:
             report.add("carnot_memd_rc", True, f"Valid init rc at {memd_rc.relative_to(staging_dir)}")
         else:
             reasons = []
@@ -269,6 +358,8 @@ def verify_staging_tree(
                 reasons.append("missing service carnot-memd /system_ext/bin/carnot-memd")
             if not has_class:
                 reasons.append("missing class late_start")
+            if not has_status_path:
+                reasons.append("missing --status-path /data/misc/carnot/status.txt")
             if has_dac_override:
                 reasons.append("forbidden DAC_OVERRIDE capability present")
             report.add("carnot_memd_rc", False, "; ".join(reasons))
@@ -336,19 +427,18 @@ def verify_staging_tree(
         report.add("selinux_file_contexts", False, "No SELinux file_contexts found in staging tree")
     else:
         matched = False
-        matched_file = ""
-        pattern = re.compile(r"^/system_ext/bin/carnot-memd\s+u:object_r:carnot_memd_exec:s0\b", re.MULTILINE)
+        matched_detail = ""
         for fc in fc_found:
-            if pattern.search(fc.read_text(encoding="utf-8", errors="replace")):
+            ok_fc, detail_fc = file_contexts_matches_memd(fc.read_text(encoding="utf-8", errors="replace"))
+            if ok_fc:
                 matched = True
-                matched_file = str(fc.relative_to(staging_dir))
+                matched_detail = f"{fc.relative_to(staging_dir)}: {detail_fc}"
                 break
+            matched_detail = f"{fc.relative_to(staging_dir)}: {detail_fc}"
         report.add(
             "selinux_file_contexts",
             matched,
-            f"Found carnot_memd_exec label in {matched_file}"
-            if matched
-            else "Missing '/system_ext/bin/carnot-memd u:object_r:carnot_memd_exec:s0' in file_contexts",
+            matched_detail,
         )
 
     cil_candidates = [
@@ -402,10 +492,14 @@ def verify_staging_tree(
             else "microG variant selected but neither ro.carnot.microg.enabled=true nor GmsCore.apk found",
         )
 
-    # 7. Optional image header check
+    # 7. Optional image header & EROFS SELinux xattr check
     if image_path is not None:
         img_ok, img_detail = inspect_image_file(image_path)
         report.add("system_image_file", img_ok, img_detail)
+        if img_ok:
+            xattr_res = verify_erofs_memd_xattr(image_path)
+            if xattr_res is not None:
+                report.add("erofs_memd_selinux_xattr", xattr_res[0], xattr_res[1])
 
     return report
 
@@ -523,6 +617,7 @@ def verify_source_overlay(repo_root: Path) -> VerificationReport:
             "type carnot_memd",
             "coredomain",
             "mlstrustedsubject",
+            "mlstrustedobject",
             "init_daemon_domain(carnot_memd)",
             "sys_nice",
             "sys_ptrace",
@@ -551,14 +646,8 @@ def verify_source_overlay(repo_root: Path) -> VerificationReport:
         report.add("sepolicy_file_contexts", False, f"Missing {fc_path}")
     else:
         fc_text = fc_path.read_text(encoding="utf-8")
-        fc_ok = bool(re.search(r"^/system_ext/bin/carnot-memd\s+u:object_r:carnot_memd_exec:s0$", fc_text, re.MULTILINE))
-        report.add(
-            "sepolicy_file_contexts",
-            fc_ok,
-            "file_contexts labels /system_ext/bin/carnot-memd as carnot_memd_exec"
-            if fc_ok
-            else "Missing /system_ext/bin/carnot-memd u:object_r:carnot_memd_exec:s0",
-        )
+        fc_ok, fc_detail = file_contexts_matches_memd(fc_text)
+        report.add("sepolicy_file_contexts", fc_ok, fc_detail)
 
     if not bc_path.is_file():
         report.add("sepolicy_boardconfig", False, f"Missing {bc_path}")
@@ -579,12 +668,22 @@ def verify_source_overlay(repo_root: Path) -> VerificationReport:
         report.add("init_rc", False, f"Missing {rc_path}")
     else:
         rc_text = strip_hash_comments(rc_path.read_text(encoding="utf-8"))
+        has_status_path = any(flag in rc_text for flag in REQUIRED_STATUS_PATH_FLAGS)
+        has_misc_dir = "mkdir /data/misc/carnot 0755 root system" in rc_text
         rc_ok = (
             "service carnot-memd /system_ext/bin/carnot-memd" in rc_text
             and "class late_start" in rc_text
+            and has_status_path
+            and has_misc_dir
             and "DAC_OVERRIDE" not in rc_text
         )
-        report.add("init_rc", rc_ok, "carnot-memd.rc valid and CTS-clean" if rc_ok else "Invalid carnot-memd.rc")
+        report.add(
+            "init_rc",
+            rc_ok,
+            "carnot-memd.rc valid, CTS-clean, and uses --status-path /data/misc/carnot/status.txt"
+            if rc_ok
+            else f"Invalid carnot-memd.rc (status_path={has_status_path}, misc_dir={has_misc_dir})",
+        )
 
     # 4. Makefiles check (carnot_lowram.mk + treble_arm64_bvN.mk + treble_a64_bvN.mk + AndroidProducts.mk)
     lowram_mk = repo_root / "aosp-patches" / "carnot_lowram.mk"
@@ -653,6 +752,39 @@ def verify_source_overlay(repo_root: Path) -> VerificationReport:
         else f"missing={missing_patches}, invalid={bad_patches}",
     )
 
+    # 5b. Regression guard for Bug #1: Patch 0001 MUST NOT skip DreamManagerService
+    p0001 = repo_root / "aosp-patches" / "0001-frameworks-base-carnot-minimal-system-server.patch"
+    if p0001.is_file():
+        p0001_text = p0001.read_text(encoding="utf-8", errors="replace")
+        diff_lines = [
+            ln for ln in p0001_text.splitlines()
+            if (ln.startswith("+") or ln.startswith("-"))
+            and not ln.startswith("+++")
+            and not ln.startswith("---")
+        ]
+        skips_dream = any(
+            ("StartDreamManager" in ln)
+            or ("startService(DreamManagerService.class)" in ln)
+            or ("skipped DreamManagerService" in ln)
+            for ln in diff_lines
+        )
+        expected_pruned = (
+            "startContentCaptureService",
+            "startAttentionService",
+            "startWearableSensingService",
+            "startOnDeviceIntelligenceService",
+            "AmbientContextManagerService",
+        )
+        missing_pruned = [svc for svc in expected_pruned if svc not in p0001_text]
+        ok_p0001 = (not skips_dream) and (len(missing_pruned) == 0)
+        report.add(
+            "patch_0001_keeps_dream_manager",
+            ok_p0001,
+            "Patch 0001 preserves DreamManagerService while pruning optional ambient/ML services"
+            if ok_p0001
+            else f"Patch 0001 regression: skips_dream={skips_dream}, missing_pruned={missing_pruned}",
+        )
+
     # 6. FLASHING.md check (exists + no em dashes)
     flashing_md = gsi_dir / "FLASHING.md"
     if not flashing_md.is_file():
@@ -712,7 +844,10 @@ def _build_synthetic_tree(root: Path, target: str = "treble_arm64_bvN", variant:
     rc_path = root / "system_ext" / "etc" / "init" / "carnot-memd.rc"
     rc_path.parent.mkdir(parents=True, exist_ok=True)
     rc_path.write_text(
-        "service carnot-memd /system_ext/bin/carnot-memd --gms-compliant --compute-sched --grace 4\n"
+        "on post-fs-data\n"
+        "    mkdir /data/misc/carnot 0755 root system\n"
+        "    restorecon_recursive /data/misc/carnot\n\n"
+        "service carnot-memd /system_ext/bin/carnot-memd --gms-compliant --compute-sched --grace 4 --status-path /data/misc/carnot/status.txt\n"
         "    class late_start\n"
         "    user root\n"
         "    group root system readproc\n"
@@ -752,7 +887,7 @@ def _build_synthetic_tree(root: Path, target: str = "treble_arm64_bvN", variant:
     fc_path = root / "system_ext" / "etc" / "selinux" / "system_ext_file_contexts"
     fc_path.parent.mkdir(parents=True, exist_ok=True)
     fc_path.write_text(
-        "/system_ext/bin/carnot-memd u:object_r:carnot_memd_exec:s0\n"
+        "/(system_ext|system/system_ext)/bin/carnot-memd u:object_r:carnot_memd_exec:s0\n"
         "/data/misc/carnot(/.*)? u:object_r:carnot_memd_data_file:s0\n",
         encoding="utf-8",
     )
@@ -875,6 +1010,31 @@ def run_self_test() -> int:
         failed13 = {c.name for c in r13.checks if not c.passed}
         tests.append(("neg_bad_image_magic", (not r13.ok) and "system_image_file" in failed13, f"failed={sorted(failed13)}"))
 
+        # 14. Negative: bare /system_ext/bin/carnot-memd missing /system/system_ext prefix (Bug #2 guard)
+        t14 = tmp_path / "neg_bare_fc"
+        _build_synthetic_tree(t14)
+        (t14 / "system_ext" / "etc" / "selinux" / "system_ext_file_contexts").write_text(
+            "/system_ext/bin/carnot-memd u:object_r:carnot_memd_exec:s0\n", encoding="utf-8"
+        )
+        r14 = verify_staging_tree(t14)
+        failed14 = {c.name for c in r14.checks if not c.passed}
+        tests.append(("neg_bare_system_ext_fc", (not r14.ok) and "selinux_file_contexts" in failed14, f"failed={sorted(failed14)}"))
+
+        # 15. Negative: carnot-memd.rc missing --status-path /data/misc/carnot/status.txt (Bug #3 guard)
+        t15 = tmp_path / "neg_missing_status_path"
+        _build_synthetic_tree(t15)
+        rc15 = t15 / "system_ext" / "etc" / "init" / "carnot-memd.rc"
+        rc15.write_text(rc15.read_text().replace(" --status-path /data/misc/carnot/status.txt", ""), encoding="utf-8")
+        r15 = verify_staging_tree(t15)
+        failed15 = {c.name for c in r15.checks if not c.passed}
+        tests.append(("neg_missing_status_path_rc", (not r15.ok) and "carnot_memd_rc" in failed15, f"failed={sorted(failed15)}"))
+
+        # 16. EROFS dump.erofs -e xattr parser (good vs regressed system_file label)
+        lbl_ok = parse_erofs_xattr_selinux("File: /system/system_ext/bin/carnot-memd\nsecurity.selinux: u:object_r:carnot_memd_exec:s0\n")
+        tests.append(("pass_erofs_xattr_parser", lbl_ok == "u:object_r:carnot_memd_exec:s0", f"label={lbl_ok!r}"))
+        lbl_bad = parse_erofs_xattr_selinux("File: /system/system_ext/bin/carnot-memd\nsecurity.selinux: u:object_r:system_file:s0\n")
+        tests.append(("neg_erofs_xattr_wrong_label", lbl_bad == "u:object_r:system_file:s0" and lbl_bad != "u:object_r:carnot_memd_exec:s0", f"label={lbl_bad!r}"))
+
     passed = sum(1 for _, ok, _ in tests if ok)
     print(f"[verify_gsi_image] Self-test suite: {passed}/{len(tests)} passed")
     for name, ok, detail in tests:
@@ -915,8 +1075,17 @@ def main() -> int:
             variant=args.variant,
             image_path=args.image.resolve() if args.image else None,
         )
+    elif args.image is not None:
+        report = VerificationReport(mode="image", target=args.target, variant=args.variant)
+        img_path = args.image.resolve()
+        img_ok, img_detail = inspect_image_file(img_path)
+        report.add("system_image_file", img_ok, img_detail)
+        if img_ok:
+            xattr_res = verify_erofs_memd_xattr(img_path)
+            if xattr_res is not None:
+                report.add("erofs_memd_selinux_xattr", xattr_res[0], xattr_res[1])
     else:
-        parser.error("Provide one of --staging-dir, --check-overlay, or --self-test")
+        parser.error("Provide one of --staging-dir, --image, --check-overlay, or --self-test")
         return 2
 
     print_report(report)

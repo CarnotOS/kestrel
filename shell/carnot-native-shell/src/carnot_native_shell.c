@@ -364,7 +364,8 @@ static void render_frame(NativeShellState *st) {
 
     char psi[16] = "--", recl[16] = "--", fg_boost[16] = "--";
     char sysui_s[16] = "--", gms_s[16] = "--";
-    if (read_file_small("/data/local/tmp/carnot_memd_status.txt", io_buf, sizeof(io_buf)) > 0) {
+    if (read_file_small("/data/misc/carnot/status.txt", io_buf, sizeof(io_buf)) > 0
+            || read_file_small("/data/local/tmp/carnot_memd_status.txt", io_buf, sizeof(io_buf)) > 0) {
         char tmp[24];
         parse_kv_str(io_buf, "psi_some_avg10=", psi, sizeof(psi));
         parse_kv_str(io_buf, "reclaimed_phys_mb=", recl, sizeof(recl));

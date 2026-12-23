@@ -7,10 +7,13 @@
 #   - NO dac_override / dac_read_search (avoids AOSP domain.te neverallow).
 #   - NO blanket domain:process ptrace (only PTRACE_MODE_READ_FSCREDS file:read
 #     plus process getsched/setsched on explicit userspace target domains).
+#   - carnot_memd_data_file carries mlstrustedobject so platform_app, priv_app,
+#     system_app, and shell can read /data/misc/carnot/status.txt across MLS
+#     categories without granting untrusted_app access.
 
 type carnot_memd, domain, coredomain, mlstrustedsubject;
 type carnot_memd_exec, system_file_type, exec_type, file_type;
-type carnot_memd_data_file, file_type, data_file_type, core_data_file_type;
+type carnot_memd_data_file, file_type, data_file_type, core_data_file_type, mlstrustedobject;
 
 init_daemon_domain(carnot_memd)
 
@@ -77,14 +80,21 @@ allow carnot_memd {
 
 # Working-set prefetch via posix_fadvise(POSIX_FADV_WILLNEED) on core libraries and fonts
 allow carnot_memd system_file:file r_file_perms;
+allow carnot_memd system_lib_file:file r_file_perms;
 
-# Atomic telemetry status publication under /data/misc/carnot
+# Atomic telemetry status publication under /data/misc/carnot (/data/misc/carnot/status.txt)
+allow carnot_memd system_data_root_file:dir search;
 allow carnot_memd system_data_file:dir search;
 allow carnot_memd carnot_memd_data_file:dir create_dir_perms;
 allow carnot_memd carnot_memd_data_file:file create_file_perms;
 
-# Allow CarnotLauncher (platform_app) and CarnotSystemUI (priv_app) read-only telemetry access
+# Allow CarnotLauncher (platform_app), CarnotSystemUI (priv_app), system_app, and shell
+# read-only telemetry access to /data/misc/carnot/status.txt
 allow platform_app carnot_memd_data_file:dir search;
 allow platform_app carnot_memd_data_file:file r_file_perms;
 allow priv_app carnot_memd_data_file:dir search;
 allow priv_app carnot_memd_data_file:file r_file_perms;
+allow system_app carnot_memd_data_file:dir search;
+allow system_app carnot_memd_data_file:file r_file_perms;
+allow shell carnot_memd_data_file:dir search;
+allow shell carnot_memd_data_file:file r_file_perms;

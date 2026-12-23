@@ -1,3 +1,4 @@
 # CarnotOS Kestrel - SELinux file_contexts for system_ext GSI overlay
-/system_ext/bin/carnot-memd                  u:object_r:carnot_memd_exec:s0
-/data/misc/carnot(/.*)?                      u:object_r:carnot_memd_data_file:s0
+# Match both standalone /system_ext and system-as-root /system/system_ext (treble_arm64_bvN / treble_a64_bvN)
+/(system_ext|system/system_ext)/bin/carnot-memd u:object_r:carnot_memd_exec:s0
+/data/misc/carnot(/.*)?                         u:object_r:carnot_memd_data_file:s0

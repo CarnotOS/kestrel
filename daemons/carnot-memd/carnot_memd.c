@@ -31,13 +31,116 @@
 
 #define _GNU_SOURCE
 #include <ctype.h>
+#include <fcntl.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#define DEFAULT_STATUS_PATH "/data/local/tmp/carnot_memd_status.txt"
+#define STATUS_PATH_MAX     256
+
+/* Policy knobs (overridable via CLI for recursive auto-tuning) */
+static int g_cool_oom_min          = 200;
+static int g_pageout_oom_min       = 500;
+static int g_grace_seconds         = 4;
+static int g_reage_interval        = 35;
+static int g_tier0_compact_sec     = 45;
+static int g_zram_compact_sec      = 40;
+static int g_zram_recomp_sec       = 60;
+static int g_swappiness            = 160;  /* Linux 5.8+ supports 0-200 for ZRAM */
+static int g_mglru_ttl_ms          = 1500; /* 1.5s working-set protection floor */
+static int g_compact_tier0_enabled = 1;    /* Compress cold anon heap of SystemUI/system services */
+static int g_gms_compliant         = 1;    /* Play Store & GMS-compliant selective compaction */
+static int g_compute_sched_enabled = 1;    /* FG UI/RenderThread boost + BG hog isolation */
+static int g_cgroup_throttle       = 1;    /* Optional cgroup v2 cpu.max for BG hogs */
+static int g_force_freeze          = 0;
+static int g_verbose               = 0;
+static char g_status_path[STATUS_PATH_MAX] = DEFAULT_STATUS_PATH;
 
 /* ==================== Pure Portable Logic (Host-Testable) ==================== */
+
+static bool set_status_path(const char *path) {
+    if (!path || path[0] == '\0') return false;
+    size_t len = strlen(path);
+    if (len >= sizeof(g_status_path)) return false;
+    memcpy(g_status_path, path, len + 1);
+    return true;
+}
+
+static bool format_status_tmp_path(const char *status_path, char *tmp_out, size_t tmp_sz) {
+    if (!status_path || status_path[0] == '\0' || !tmp_out || tmp_sz == 0) return false;
+    int n = snprintf(tmp_out, tmp_sz, "%s.tmp", status_path);
+    return (n > 0 && (size_t)n < tmp_sz);
+}
+
+/*
+ * Atomically write status payload to <status_path>.tmp, explicitly enforce
+ * 0644 permissions before rename() (overriding restrictive init umask so
+ * non-root system/priv apps can read telemetry without CAP_DAC_OVERRIDE).
+ */
+static bool write_status_atomic(const char *status_path, const char *content, size_t len) {
+    char tmp_path[STATUS_PATH_MAX + 8];
+    if (!content || !format_status_tmp_path(status_path, tmp_path, sizeof(tmp_path))) {
+        return false;
+    }
+    int fd = open(tmp_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd < 0) return false;
+
+    size_t off = 0;
+    while (off < len) {
+        ssize_t w = write(fd, content + off, len - off);
+        if (w <= 0) {
+            close(fd);
+            unlink(tmp_path);
+            return false;
+        }
+        off += (size_t)w;
+    }
+    if (close(fd) != 0) {
+        unlink(tmp_path);
+        return false;
+    }
+    if (chmod(tmp_path, 0644) != 0) {
+        unlink(tmp_path);
+        return false;
+    }
+    if (rename(tmp_path, status_path) != 0) {
+        unlink(tmp_path);
+        return false;
+    }
+    return true;
+}
+
+static void parse_cli_args(int argc, char **argv, bool *dry_run_out) {
+    if (dry_run_out) *dry_run_out = false;
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--dry-run-self-test") == 0) {
+            if (dry_run_out) *dry_run_out = true;
+        }
+        else if (strcmp(argv[i], "-v") == 0) g_verbose = 1;
+        else if (strcmp(argv[i], "--no-tier0-compact") == 0) g_compact_tier0_enabled = 0;
+        else if (strcmp(argv[i], "--gms-compliant") == 0) g_gms_compliant = 1;
+        else if (strcmp(argv[i], "--no-gms-compliant") == 0) g_gms_compliant = 0;
+        else if (strcmp(argv[i], "--compute-sched") == 0) g_compute_sched_enabled = 1;
+        else if (strcmp(argv[i], "--no-compute-sched") == 0) g_compute_sched_enabled = 0;
+        else if (strcmp(argv[i], "--no-cgroup-throttle") == 0) g_cgroup_throttle = 0;
+        else if (strcmp(argv[i], "--force-freeze") == 0) g_force_freeze = 1;
+        else if (strcmp(argv[i], "--status-path") == 0 && i + 1 < argc) {
+            (void)set_status_path(argv[++i]);
+        }
+        else if (strncmp(argv[i], "--status-path=", 14) == 0) {
+            (void)set_status_path(argv[i] + 14);
+        }
+        else if (strcmp(argv[i], "--grace") == 0 && i + 1 < argc) g_grace_seconds = atoi(argv[++i]);
+        else if (strcmp(argv[i], "--swappiness") == 0 && i + 1 < argc) g_swappiness = atoi(argv[++i]);
+        else if (strcmp(argv[i], "--ttl-ms") == 0 && i + 1 < argc) g_mglru_ttl_ms = atoi(argv[++i]);
+        else if (strcmp(argv[i], "--pageout-oom") == 0 && i + 1 < argc) g_pageout_oom_min = atoi(argv[++i]);
+    }
+}
 
 static const char *proc_base_name(const char *name) {
     const char *slash = strrchr(name, '/');
@@ -244,6 +347,9 @@ static int run_builtin_self_tests(void) {
     if (!cpu_mask_split(c8, 2, &fg, &bg) || fg != 0x1U || bg != 0x2U) return 4;
     if (!cpu_mask_split(c8, 8, &fg, &bg) || fg != 0xF0U || bg != 0x0FU) return 5;
     if (!parse_sched_ext_state("enabled") || parse_sched_ext_state("disabled")) return 6;
+
+    char tmp_buf[STATUS_PATH_MAX + 8];
+    if (!format_status_tmp_path(g_status_path, tmp_buf, sizeof(tmp_buf))) return 7;
     return 0;
 }
 
@@ -251,18 +357,15 @@ static int run_builtin_self_tests(void) {
 
 #include <dirent.h>
 #include <errno.h>
-#include <fcntl.h>
 #include <sched.h>
 #include <signal.h>
 #include <sys/epoll.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
-#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/types.h>
 #include <sys/uio.h>
 #include <time.h>
-#include <unistd.h>
 
 #ifndef MADV_COLD
 #define MADV_COLD 20
@@ -280,8 +383,6 @@ static int run_builtin_self_tests(void) {
 #define __NR_process_madvise 440
 #endif
 
-#define STATUS_TMP_PATH    "/data/local/tmp/carnot_memd_status.tmp"
-#define STATUS_PATH        "/data/local/tmp/carnot_memd_status.txt"
 #define MAX_TRACKED_PROCS  512
 #define MAX_SCHED_PIDS     32
 #define MAX_CG_THROTTLED   16
@@ -301,23 +402,6 @@ enum {
     TIER_0,
     TIER_GMS
 };
-
-/* Policy knobs (overridable via CLI for recursive auto-tuning) */
-static int g_cool_oom_min          = 200;
-static int g_pageout_oom_min       = 500;
-static int g_grace_seconds         = 4;
-static int g_reage_interval        = 35;
-static int g_tier0_compact_sec     = 45;
-static int g_zram_compact_sec      = 40;
-static int g_zram_recomp_sec       = 60;
-static int g_swappiness            = 160;  /* Linux 5.8+ supports 0-200 for ZRAM */
-static int g_mglru_ttl_ms          = 1500; /* 1.5s working-set protection floor */
-static int g_compact_tier0_enabled = 1;    /* Compress cold anon heap of SystemUI/system services */
-static int g_gms_compliant         = 1;    /* Play Store & GMS-compliant selective compaction */
-static int g_compute_sched_enabled = 1;    /* FG UI/RenderThread boost + BG hog isolation */
-static int g_cgroup_throttle       = 1;    /* Optional cgroup v2 cpu.max for BG hogs */
-static int g_force_freeze          = 0;
-static int g_verbose               = 0;
 
 static volatile sig_atomic_t g_running     = 1;
 static volatile sig_atomic_t g_force_sweep = 0;
@@ -1150,9 +1234,8 @@ static void publish_status(void) {
     read_psi_avg10(&psi_some_10, &psi_full_10);
     g_sched_ext_active = detect_sched_ext_active();
 
-    FILE *fp = fopen(STATUS_TMP_PATH, "we");
-    if (!fp) return;
-    fprintf(fp,
+    char buf[2048];
+    int n = snprintf(buf, sizeof(buf),
             "release=CarnotOS-Kestrel\n"
             "daemon_version=0.7\n"
             "pid=%d\n"
@@ -1233,9 +1316,9 @@ static void publish_status(void) {
             (unsigned long long)g_zram_compact_runs,
             (unsigned long long)g_zram_recomp_runs,
             (long)time(NULL));
-    fclose(fp);
-    chmod(STATUS_TMP_PATH, 0644);
-    rename(STATUS_TMP_PATH, STATUS_PATH);
+    if (n <= 0) return;
+    size_t len = ((size_t)n < sizeof(buf)) ? (size_t)n : (sizeof(buf) - 1);
+    (void)write_status_atomic(g_status_path, buf, len);
 }
 
 static int setup_psi_monitor(const char *trigger_str) {
@@ -1249,25 +1332,13 @@ static int setup_psi_monitor(const char *trigger_str) {
 }
 
 int main(int argc, char **argv) {
-    for (int i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "--dry-run-self-test") == 0) {
-            int rc = run_builtin_self_tests();
-            fprintf(stderr, "[carnot-memd] v0.7 self-test %s (rc=%d)\n",
-                    rc == 0 ? "PASS" : "FAIL", rc);
-            return rc;
-        }
-        else if (strcmp(argv[i], "-v") == 0) g_verbose = 1;
-        else if (strcmp(argv[i], "--no-tier0-compact") == 0) g_compact_tier0_enabled = 0;
-        else if (strcmp(argv[i], "--gms-compliant") == 0) g_gms_compliant = 1;
-        else if (strcmp(argv[i], "--no-gms-compliant") == 0) g_gms_compliant = 0;
-        else if (strcmp(argv[i], "--compute-sched") == 0) g_compute_sched_enabled = 1;
-        else if (strcmp(argv[i], "--no-compute-sched") == 0) g_compute_sched_enabled = 0;
-        else if (strcmp(argv[i], "--no-cgroup-throttle") == 0) g_cgroup_throttle = 0;
-        else if (strcmp(argv[i], "--force-freeze") == 0) g_force_freeze = 1;
-        else if (strcmp(argv[i], "--grace") == 0 && i + 1 < argc) g_grace_seconds = atoi(argv[++i]);
-        else if (strcmp(argv[i], "--swappiness") == 0 && i + 1 < argc) g_swappiness = atoi(argv[++i]);
-        else if (strcmp(argv[i], "--ttl-ms") == 0 && i + 1 < argc) g_mglru_ttl_ms = atoi(argv[++i]);
-        else if (strcmp(argv[i], "--pageout-oom") == 0 && i + 1 < argc) g_pageout_oom_min = atoi(argv[++i]);
+    bool dry_run_self_test = false;
+    parse_cli_args(argc, argv, &dry_run_self_test);
+    if (dry_run_self_test) {
+        int rc = run_builtin_self_tests();
+        fprintf(stderr, "[carnot-memd] v0.7 self-test %s (rc=%d)\n",
+                rc == 0 ? "PASS" : "FAIL", rc);
+        return rc;
     }
 
     signal(SIGTERM, handle_signal);

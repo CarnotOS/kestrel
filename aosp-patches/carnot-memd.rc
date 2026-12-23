@@ -1,15 +1,17 @@
-# CarnotOS 0.6 "Kestrel" - Android Init Service for carnot-memd v0.6
+# CarnotOS 0.7 "Kestrel" - Android Init Service for carnot-memd
 # Install to: /system_ext/etc/init/carnot-memd.rc
-#
-# For GMS / Play Store builds, append --gms-compliant to preserve GMS push/auth
-# responsiveness while compressing idle GMS heaps into ZRAM.
+# Runs in dedicated SELinux domain u:r:carnot_memd:s0 via init_daemon_domain(carnot_memd).
 
-service carnot-memd /system_ext/bin/carnot-memd --grace 4 --swappiness 160 --ttl-ms 1500
+on post-fs-data
+    mkdir /data/misc/carnot 0755 root system
+    restorecon_recursive /data/misc/carnot
+
+service carnot-memd /system_ext/bin/carnot-memd --gms-compliant --compute-sched --grace 4 --swappiness 160 --ttl-ms 1500 --status-path /data/misc/carnot/status.txt
     class late_start
     user root
     group root system readproc
-    capabilities SYS_NICE SYS_PTRACE DAC_OVERRIDE
+    capabilities SYS_NICE SYS_PTRACE
     oom_score_adjust -1000
-    priority -10
+    priority 10
     writepid /dev/cpuset/system-background/tasks
     critical

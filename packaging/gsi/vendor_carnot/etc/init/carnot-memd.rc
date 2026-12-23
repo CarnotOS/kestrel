@@ -4,6 +4,7 @@
 
 on post-fs-data
     mkdir /data/misc/carnot 0755 root system
+    restorecon_recursive /data/misc/carnot
 
 on boot
     # Early kernel VM and MGLRU physics before userspace memory pressure builds
@@ -17,7 +18,7 @@ on boot
     write /proc/sys/vm/dirty_ratio 15
     write /proc/sys/vm/extra_free_kbytes 24576
 
-service carnot-memd /system_ext/bin/carnot-memd --gms-compliant --compute-sched --grace 4 --swappiness 160 --ttl-ms 1500
+service carnot-memd /system_ext/bin/carnot-memd --gms-compliant --compute-sched --grace 4 --swappiness 160 --ttl-ms 1500 --status-path /data/misc/carnot/status.txt
     class late_start
     user root
     group root system readproc
