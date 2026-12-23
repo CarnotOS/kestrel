@@ -47,6 +47,7 @@ REQUIRED_PROPS = {
     "dalvik.vm.heaptargetutilization": "0.78",
     "ro.carnot.compat_scale.enabled": "true",
     "ro.carnot.compat_scale.factor": "0.8",
+    "ro.carnot.microg_sigspoof": "true",
 }
 
 EXPECTED_PATCHES = [
@@ -56,6 +57,7 @@ EXPECTED_PATCHES = [
     "0004-bionic-scudo-aggressive-release.patch",
     "0005-art-cmc-lowram-heap-utilization.patch",
     "0006-frameworks-base-compat-scale-policy.patch",
+    "0007-frameworks-base-carnot-microg-sigspoof.patch",
 ]
 
 REQUIRED_STATUS_PATH_FLAGS = (
@@ -698,6 +700,7 @@ def verify_source_overlay(repo_root: Path) -> VerificationReport:
             "ro.carnot.scudo.release_interval_ms=250",
             "dalvik.vm.heaptargetutilization=0.78",
             "ro.carnot.compat_scale.factor=0.8",
+            "ro.carnot.microg_sigspoof=true",
             "BOARD_SYSTEMIMAGE_FILE_SYSTEM_TYPE := erofs",
             "BOARD_EROFS_COMPRESSOR := lz4hc,9",
             "carnot-memd.rc",
@@ -745,9 +748,9 @@ def verify_source_overlay(repo_root: Path) -> VerificationReport:
             if "diff --git " not in pp.read_text(encoding="utf-8", errors="replace"):
                 bad_patches.append(p_name)
     report.add(
-        "aosp_patches_0001_0006",
+        "aosp_patches_0001_0007",
         not missing_patches and not bad_patches,
-        "All 6 AOSP patches (0001..0006) present with valid unified diff headers"
+        "All 7 AOSP patches (0001..0007) present with valid unified diff headers"
         if not missing_patches and not bad_patches
         else f"missing={missing_patches}, invalid={bad_patches}",
     )
@@ -783,6 +786,32 @@ def verify_source_overlay(repo_root: Path) -> VerificationReport:
             "Patch 0001 preserves DreamManagerService while pruning optional ambient/ML services"
             if ok_p0001
             else f"Patch 0001 regression: skips_dream={skips_dream}, missing_pruned={missing_pruned}",
+        )
+
+    # 5c. Security guard for Patch 0007: certificate-pinned microG spoofing only (no unrestricted permission)
+    p0007 = repo_root / "aosp-patches" / "0007-frameworks-base-carnot-microg-sigspoof.patch"
+    if p0007.is_file():
+        p0007_text = p0007.read_text(encoding="utf-8", errors="replace")
+        req_0007 = (
+            "MICROG_REAL_SIGNATURE",
+            "MICROG_FAKE_SIGNATURE",
+            "com.google.android.gms",
+            "com.android.vending",
+            "Signature.areExactMatch",
+            "isRunningInUserTestHarness()",
+            "ro.carnot.microg_sigspoof",
+            "GET_SIGNING_CERTIFICATES",
+            "hasCertificate(certificate)",
+        )
+        missing_0007 = [tok for tok in req_0007 if tok not in p0007_text]
+        unrestricted_perm = "android.permission.FAKE_PACKAGE_SIGNATURE" in p0007_text
+        ok_p0007 = (len(missing_0007) == 0) and (not unrestricted_perm)
+        report.add(
+            "patch_0007_microg_sigspoof_pinned",
+            ok_p0007,
+            "Patch 0007 enforces certificate-pinned microG GmsCore/Companion spoofing only"
+            if ok_p0007
+            else f"Patch 0007 issue: missing={missing_0007}, unrestricted_perm={unrestricted_perm}",
         )
 
     # 6. FLASHING.md check (exists + no em dashes)

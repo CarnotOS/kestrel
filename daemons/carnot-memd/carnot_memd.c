@@ -282,9 +282,30 @@ static bool is_gsf_proc(const char *name) {
            strncmp(name, "com.google.process.g", 20) == 0;
 }
 
+static bool is_microg_proc(const char *name) {
+    return has_pkg_prefix(name, "org.microg.gms");
+}
+
 static bool is_gms_telemetry_proc(const char *name) {
     return has_pkg_prefix(name, "com.google.android.gms") ||
-           is_play_store_proc(name) || is_gsf_proc(name);
+           is_play_store_proc(name) || is_gsf_proc(name) || is_microg_proc(name);
+}
+
+/*
+ * Protect active FCM push & Sign-In IPC (gentle MADV_COLD only, never MADV_PAGEOUT):
+ *   - com.google.android.gms.persistent (both stock GMS & microG)
+ *   - lean active com.google.android.gms (< 48 MB, oom_adj <= 200: microG GmsCore
+ *     runs FCM McsService + Auth IPC in its main process; bloated stock GMS
+ *     workers >= 48 MB or cached > 200 still get full proactive MADV_PAGEOUT)
+ *   - active org.microg.gms* helpers (oom_adj <= 200)
+ */
+static bool is_gms_push_protected(const char *name, int oom_adj, uint64_t dram_kb) {
+    if (is_gms_persistent(name)) return true;
+    if (oom_adj <= 200) {
+        if (strcmp(name, "com.google.android.gms") == 0 && dram_kb < 48UL * 1024UL) return true;
+        if (is_microg_proc(name)) return true;
+    }
+    return false;
 }
 
 static bool is_surfaceflinger(const char *name) {
@@ -1034,12 +1055,12 @@ static void run_memory_sweep(bool under_pressure, bool critical_pressure, bool c
         bool is_carnot_app   = is_carnot_core_app(name);
         bool is_gms_tel      = is_gms_telemetry_proc(name);
 
-        uint64_t smaps_pss = 0, smaps_swap = 0, smaps_anon = 0;
+        uint64_t smaps_pss = 0, smaps_swap = 0, smaps_anon = 0, dram_kb = rss_kb;
         bool has_smaps = false;
 
         if (is_sysui || is_launcher || is_ime || is_carnot_sysui || is_carnot_app || is_gms_tel) {
             has_smaps = read_proc_smaps_rollup(pid, &smaps_pss, &smaps_swap, &smaps_anon);
-            uint64_t dram_kb = has_smaps ? smaps_pss : rss_kb;
+            dram_kb = has_smaps ? smaps_pss : rss_kb;
             if (is_sysui) {
                 sysui_dram += dram_kb;
                 sysui_swap += smaps_swap;
@@ -1097,10 +1118,16 @@ static void run_memory_sweep(bool under_pressure, bool critical_pressure, bool c
 
         if (uid < 10000) continue;
 
-        /* Play Store & GMS-Compliant Selective Compaction (--gms-compliant, ON by default) */
+        /* Play Store, microG & GMS-Compliant Selective Compaction (--gms-compliant, ON by default) */
         if (g_gms_compliant && is_gms_tel) {
-            /* Never kill or freeze gms.persistent: gentle MADV_COLD on cold heap only */
-            if (is_gms_persistent(name)) {
+            /* Active foreground UI (Play Store / Google or microG Sign-In): never advise */
+            if (oom_adj == 0) {
+                TrackedProc *fg_tp = find_or_add_tracked(pid);
+                if (fg_tp) fg_tp->first_bg_seen = 0;
+                continue;
+            }
+            /* Never kill/freeze/pageout FCM push & Sign-In IPC: gentle MADV_COLD only */
+            if (is_gms_push_protected(name, oom_adj, dram_kb)) {
                 if ((compact_tier0_now || under_pressure || gms_bloated) &&
                     (!has_smaps || smaps_anon >= 4096)) {
                     (void)advise_process_anon(pid, MADV_COLD, TIER_GMS);
@@ -1113,7 +1140,7 @@ static void run_memory_sweep(bool under_pressure, bool critical_pressure, bool c
             tp->uid = uid;
             tp->oom_adj = oom_adj;
 
-            if (oom_adj <= 0) {
+            if (oom_adj < 0) {
                 tp->first_bg_seen = 0;
                 continue;
             }

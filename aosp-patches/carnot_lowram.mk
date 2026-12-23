@@ -18,6 +18,7 @@ PRODUCT_SYSTEM_EXT_PROPERTIES += \
     ro.carnot.compat_scale.enabled=true \
     ro.carnot.compat_scale.factor=0.8 \
     ro.carnot.compat_scale.min_short_edge_px=1080 \
+    ro.carnot.microg_sigspoof=true \
     ro.config.low_ram=true \
     ro.lmk.use_psi=true \
     ro.lmk.psi_partial_stall_ms=50 \

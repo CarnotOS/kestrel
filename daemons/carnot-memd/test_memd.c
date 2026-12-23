@@ -142,16 +142,31 @@ static void test_process_classifiers(void) {
     assert(!is_bg_compute_hog("org.carnot.sysui", 200));
     assert(!is_bg_compute_hog("org.carnot.files", 700));
 
-    /* GMS & Play Store classification */
+    /* GMS, microG & Play Store classification */
     assert(is_gms_persistent("com.google.android.gms.persistent"));
     assert(!is_gms_persistent("com.google.android.gms"));
+    assert(is_microg_proc("org.microg.gms.droidguard"));
+    assert(!is_microg_proc("org.microg.other"));
     assert(is_gms_telemetry_proc("com.google.android.gms.persistent"));
     assert(is_gms_telemetry_proc("com.google.android.gms.ui"));
     assert(is_gms_telemetry_proc("com.google.android.gms.unstable"));
     assert(is_gms_telemetry_proc("com.google.android.gms"));
     assert(is_gms_telemetry_proc("com.android.vending"));
     assert(is_gms_telemetry_proc("com.google.android.gsf"));
+    assert(is_gms_telemetry_proc("org.microg.gms.droidguard"));
     assert(!is_gms_telemetry_proc("com.google.android.gmsspoof"));
+
+    /* microG FCM push & Sign-In protection vs bloated stock GMS worker compaction */
+    assert(is_gms_push_protected("com.google.android.gms.persistent", -800, 90000));
+    assert(is_gms_push_protected("com.google.android.gms.persistent", 200, 90000));
+    assert(is_gms_push_protected("com.google.android.gms", 100, 28000));   /* microG GmsCore (28 MB) */
+    assert(is_gms_push_protected("com.google.android.gms", 200, 35000));   /* microG GmsCore (35 MB) */
+    assert(is_gms_push_protected("org.microg.gms.droidguard", 200, 12000));
+    assert(!is_gms_push_protected("com.google.android.gms", 200, 95000));  /* bloated stock GMS */
+    assert(!is_gms_push_protected("com.google.android.gms", 700, 28000));  /* cached idle worker */
+    assert(!is_gms_push_protected("com.google.android.gms.ui", 200, 25000));
+    assert(!is_gms_push_protected("com.google.android.gms.unstable", 200, 25000));
+    assert(!is_gms_push_protected("com.android.vending", 200, 25000));
 
     /* Hard real-time untouchable core & surfaceflinger */
     assert(is_surfaceflinger("/system/bin/surfaceflinger"));

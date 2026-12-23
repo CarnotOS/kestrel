@@ -101,6 +101,7 @@ AOSP_PATCHES=(
     "0004-bionic-scudo-aggressive-release.patch|external/scudo|1"
     "0005-art-cmc-lowram-heap-utilization.patch|art|1"
     "0006-frameworks-base-compat-scale-policy.patch|frameworks/base|1"
+    "0007-frameworks-base-carnot-microg-sigspoof.patch|frameworks/base|1"
 )
 
 # Carnot bare-metal app table: "SoongModuleName|relative_apk_path|relative_build_script"
@@ -327,7 +328,7 @@ fi
 stage_vendor_carnot
 wire_board_sepolicy
 
-# 3. Apply all 6 CTS/Play-Store-compliant CarnotOS AOSP patches (0001..0006)
+# 3. Apply all 7 CTS/Play-Store-compliant CarnotOS AOSP patches (0001..0007)
 echo "[carnot-gsi] Applying all ${#AOSP_PATCHES[@]} CarnotOS AOSP patches..."
 for entry in "${AOSP_PATCHES[@]}"; do
     IFS='|' read -r patch_file subrepo strip_lvl <<< "${entry}"
