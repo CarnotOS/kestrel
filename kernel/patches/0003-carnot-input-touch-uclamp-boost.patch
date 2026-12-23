@@ -1,0 +1,175 @@
+From: CarnotOS Project <dev@carnot-os.org>
+Subject: [PATCH] input/sched: CarnotOS touch input -> immediate interactive uclamp boost fast-path
+
+On budget ARM64 SoCs (Cortex-A55/A76), waking CPU frequency via userspace
+PowerHAL HIDL/AIDL Binder round-trips adds 8-25 ms of latency after finger
+down, frequently missing the first 16.6 ms VSYNC deadline during taps and
+scroll starts.
+
+Add a lockless, IRQ-safe touch-boost fast-path directly from input_handle_event()
+into uclamp_eff_value():
+  1. Touch events (BTN_TOUCH down or ABS_MT_TRACKING_ID / ABS_MT_POSITION_*)
+     stamp a monotonic lockless deadline (default 80 ms, throttled to avoid
+     cacheline bouncing under 120-240 Hz digitizers) via ktime_get_mono_fast_ns().
+  2. While the boost window is active, uclamp_eff_value(..., UCLAMP_MIN) raises
+     the effective utilization floor to 512 (50% of 1024 scale) strictly for
+     interactive/foreground threads (negative nice or non-zero uclamp_min,
+     excluding background-capped tasks).
+  3. Both schedutil EAS frequency scaling and CarnotOS sched_ext consume the
+     boosted floor immediately with zero locks, zero IRQ workqueues, and
+     zero Android SDK/NDK/CTS ABI changes.
+
+Tunable via /proc/sys/kernel/carnot_touch_boost_ms (0 disables, max 500 ms)
+and /proc/sys/kernel/carnot_touch_uclamp_min (0..1024).
+
+---
+ drivers/input/input.c | 15 +++++++++++++++
+ include/linux/sched.h |  8 ++++++++
+ kernel/sched/core.c   | 69 ++++++++++++++++++++++++++++++++++++++++++++++++++-
+ 3 files changed, 91 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/input/input.c b/drivers/input/input.c
+--- a/drivers/input/input.c
++++ b/drivers/input/input.c
+@@ -26,6 +26,7 @@
+ #include <linux/rcupdate.h>
+ #include <linux/mutex.h>
+ #include <linux/poller.h>
++#include <linux/sched.h>
+ #include "input-compat.h"
+ #include "input-poller.h"
+ 
+@@ -395,6 +396,20 @@ static void input_handle_event(struct input_dev *dev,
+ 	if (disposition != INPUT_IGNORE_EVENT && type != EV_SYN)
+ 		add_input_randomness(type, code, value);
+ 
++	/*
++	 * CarnotOS: fast-path lockless touch boost into scheduler uclamp_min
++	 * so SurfaceFlinger, InputDispatcher, and RenderThread hit the first
++	 * VSYNC without waiting for a userspace PowerHAL Binder round-trip.
++	 */
++	if (disposition & INPUT_PASS_TO_HANDLERS) {
++		if ((type == EV_KEY && code == BTN_TOUCH && value == 1) ||
++		    (type == EV_ABS && (code == ABS_MT_TRACKING_ID ||
++					code == ABS_MT_POSITION_X ||
++					code == ABS_MT_POSITION_Y))) {
++			carnot_notify_touch_boost();
++		}
++	}
++
+ 	if ((disposition & INPUT_PASS_TO_DEVICE) && dev->event)
+ 		dev->event(dev, type, code, value);
+ 
+diff --git a/include/linux/sched.h b/include/linux/sched.h
+--- a/include/linux/sched.h
++++ b/include/linux/sched.h
+@@ -2110,6 +2110,14 @@ static inline int is_percpu_thread(void)
+ extern void sched_set_stop_task(int cpu, struct task_struct *stop);
+ #endif
+ 
++#ifdef CONFIG_UCLAMP_TASK
++extern void carnot_notify_touch_boost(void);
++#else
++static inline void carnot_notify_touch_boost(void)
++{
++}
++#endif
++
+ #ifdef CONFIG_LOCKDEP
+ extern void lockdep_set_current_reclaim_state(gfp_t gfp_mask);
+ extern void lockdep_clear_current_reclaim_state(void);
+diff --git a/kernel/sched/core.c b/kernel/sched/core.c
+--- a/kernel/sched/core.c
++++ b/kernel/sched/core.c
+@@ -1620,6 +1620,42 @@ uclamp_eff_get(struct task_struct *p, enum uclamp_id clamp_id)
+ 	return uc_req;
+ }
+ 
++/*
++ * CarnotOS lockless touch-to-uclamp fast-path.
++ * Safe from hardirq/softirq/threaded-irq input context via
++ * ktime_get_mono_fast_ns() with 16 ms write coalescing.
++ */
++static u64 carnot_touch_boost_until_ns __read_mostly;
++static u64 carnot_touch_last_stamp_ns __read_mostly;
++static unsigned int sysctl_carnot_touch_boost_ms = 80;
++static unsigned int sysctl_carnot_touch_boost_ms_max = 500;
++static unsigned int sysctl_carnot_touch_uclamp_min = 512;
++
++void carnot_notify_touch_boost(void)
++{
++	unsigned int boost_ms = READ_ONCE(sysctl_carnot_touch_boost_ms);
++	u64 now;
++
++	if (!boost_ms)
++		return;
++
++	now = ktime_get_mono_fast_ns();
++	if (now - READ_ONCE(carnot_touch_last_stamp_ns) < 16 * NSEC_PER_MSEC)
++		return;
++
++	WRITE_ONCE(carnot_touch_last_stamp_ns, now);
++	WRITE_ONCE(carnot_touch_boost_until_ns,
++		   now + (u64)boost_ms * NSEC_PER_MSEC);
++}
++EXPORT_SYMBOL_GPL(carnot_notify_touch_boost);
++
++static inline bool carnot_touch_boost_active(void)
++{
++	u64 until = READ_ONCE(carnot_touch_boost_until_ns);
++
++	return until && ktime_get_mono_fast_ns() < until;
++}
++
+ unsigned long uclamp_eff_value(struct task_struct *p, enum uclamp_id clamp_id)
+ {
+ 	struct uclamp_se uc_eff;
+@@ -1630,7 +1666,20 @@ unsigned long uclamp_eff_value(struct task_struct *p, enum uclamp_id clamp_id)
+ 	/* Task currently active on a rq should use active clamp */
+ 	uc_eff = uclamp_eff_get(p, clamp_id);
+ 
+-	return (unsigned long)uc_eff.value;
++	if (clamp_id == UCLAMP_MIN && carnot_touch_boost_active()) {
++		unsigned int boost_floor = READ_ONCE(sysctl_carnot_touch_uclamp_min);
++
++		/*
++		 * Boost only interactive/foreground tasks (negative nice or
++		 * existing top-app uclamp_min > 0), never background tasks.
++		 */
++		if (boost_floor > uc_eff.value && p->static_prio < DEFAULT_PRIO + 10 &&
++		    (p->static_prio < DEFAULT_PRIO || uc_eff.value > 0)) {
++			return min_t(unsigned long, boost_floor, SCHED_CAPACITY_SCALE);
++		}
++	}
++
++	return (unsigned long)uc_eff.value;
+ }
+ 
+ /*
+@@ -4710,6 +4759,24 @@ static struct ctl_table sched_uclamp_sysctls[] = {
+ 		.extra1		= SYSCTL_ZERO,
+ 		.extra2		= &uclamp_util_max,
+ 	},
++	{
++		.procname	= "carnot_touch_boost_ms",
++		.data		= &sysctl_carnot_touch_boost_ms,
++		.maxlen		= sizeof(unsigned int),
++		.mode		= 0644,
++		.proc_handler	= proc_douintvec_minmax,
++		.extra1		= SYSCTL_ZERO,
++		.extra2		= &sysctl_carnot_touch_boost_ms_max,
++	},
++	{
++		.procname	= "carnot_touch_uclamp_min",
++		.data		= &sysctl_carnot_touch_uclamp_min,
++		.maxlen		= sizeof(unsigned int),
++		.mode		= 0644,
++		.proc_handler	= proc_douintvec_minmax,
++		.extra1		= SYSCTL_ZERO,
++		.extra2		= &uclamp_util_max,
++	},
+ 	{}
+ };
+ #endif /* CONFIG_UCLAMP_TASK */
+-- 
+2.45.0

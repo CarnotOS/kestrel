@@ -1,13 +1,16 @@
-# CarnotOS 0.1 "Kestrel" — First-Principles ARM64 Android Kernel Config Fragment
-# Target: Android Common Kernel (GKI android15-6.6+ / goldfish ARM64)
+# CarnotOS 0.6 "Kestrel" - First-Principles ARM64 Android Kernel Config Fragment
+# Target: Android Common Kernel (GKI android16-6.12+ / android15-6.6+ backport)
 
-# --- 1. Memory Physics: MGLRU & Multi-Tier ZRAM ---
+# --- 1. Memory Physics: MGLRU, Multi-Tier ZRAM & Dynamic CMA ---
 CONFIG_LRU_GEN=y
 CONFIG_LRU_GEN_ENABLED=y
 # CONFIG_LRU_GEN_STATS is not set
 CONFIG_SWAP=y
 CONFIG_ZRAM=y
 CONFIG_ZRAM_DEF_COMP_LZ4=y
+CONFIG_ZRAM_DEF_COMP="lz4"
+CONFIG_ZRAM_BACKEND_LZ4=y
+CONFIG_ZRAM_BACKEND_ZSTD=y
 CONFIG_ZRAM_MULTI_COMP=y
 CONFIG_ZRAM_WRITEBACK=y
 CONFIG_ZRAM_MEMORY_TRACKING=y
@@ -18,10 +21,21 @@ CONFIG_ZSTD_DECOMPRESS=y
 CONFIG_ZSMALLOC=y
 CONFIG_COMPACTION=y
 CONFIG_MIGRATION=y
+CONFIG_MEMORY_ISOLATION=y
+CONFIG_CMA=y
+CONFIG_DMA_CMA=y
+CONFIG_CMA_AREAS=7
+CONFIG_DMABUF_HEAPS=y
+CONFIG_DMABUF_HEAPS_SYSTEM=y
+CONFIG_DMABUF_HEAPS_CMA=y
+# CONFIG_CMA_DEBUG is not set
+# CONFIG_CMA_DEBUGFS is not set
+# CONFIG_CMA_SYSFS is not set
 # CONFIG_TRANSPARENT_HUGEPAGE is not set
 # CONFIG_KSM is not set
 
-# --- 2. Event-Driven PSI & Cgroup v2 Isolation ---
+# --- 2. Linux 6.12+ sched_ext, Event-Driven PSI & Cgroup v2 Isolation ---
+CONFIG_SCHED_CLASS_EXT=y
 CONFIG_PSI=y
 # CONFIG_PSI_DEFAULT_DISABLED is not set
 CONFIG_CGROUPS=y
@@ -30,8 +44,11 @@ CONFIG_MEMCG=y
 CONFIG_BLK_CGROUP=y
 CONFIG_CGROUP_CPUACCT=y
 CONFIG_CGROUP_SCHED=y
+CONFIG_FAIR_GROUP_SCHED=y
+CONFIG_CGROUP_BPF=y
 CONFIG_UCLAMP_TASK=y
 CONFIG_UCLAMP_TASK_GROUP=y
+CONFIG_UCLAMP_BUCKETS_COUNT=20
 CONFIG_PID_NS=y
 
 # --- 3. Compressed Read-Only & Flash-Friendly Filesystems ---
@@ -46,11 +63,14 @@ CONFIG_F2FS_FS_ZSTD=y
 CONFIG_IOSCHED_BFQ=y
 CONFIG_BFQ_GROUP_IOSCHED=y
 
-# --- 4. ThinLTO & Stripped Kernel Footprint ---
+# --- 4. ThinLTO & Stripped Kernel Footprint (BTF Retained for sched_ext) ---
 CONFIG_LTO_CLANG_THIN=y
 CONFIG_CC_OPTIMIZE_FOR_SIZE=y
 CONFIG_SLUB=y
-# CONFIG_DEBUG_INFO is not set
+# DWARF is stripped from the shipped Image; BTF is required by CONFIG_SCHED_CLASS_EXT
+CONFIG_DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT=y
+CONFIG_DEBUG_INFO_BTF=y
+CONFIG_DEBUG_INFO_COMPRESSED_ZSTD=y
 # CONFIG_DEBUG_KMEMLEAK is not set
 # CONFIG_SLUB_DEBUG is not set
 # CONFIG_PAGE_OWNER is not set
@@ -58,8 +78,12 @@ CONFIG_SLUB=y
 # CONFIG_PROVE_LOCKING is not set
 # CONFIG_DEBUG_FS is not set
 
-# --- 5. eBPF & Minimal Observability ---
+# --- 5. eBPF, Binder Tracepoints & Minimal Observability ---
 CONFIG_BPF=y
 CONFIG_BPF_SYSCALL=y
 CONFIG_BPF_JIT=y
+CONFIG_BPF_JIT_ALWAYS_ON=y
+CONFIG_BPF_EVENTS=y
 CONFIG_FTRACE=y
+CONFIG_FUNCTION_TRACER=y
+CONFIG_DYNAMIC_FTRACE=y

@@ -1,0 +1,140 @@
+From: CarnotOS Project <dev@carnot-os.org>
+Subject: [PATCH] mm: CarnotOS read-once drop-behind & executable code page protection
+
+Scrolling video feeds (YouTube, Instagram Reels, TikTok), loading large media
+buffers, or unpacking Play Store APKs streams tens of megabytes of read-once
+buffered file pages through the page cache. On 1.5 GB - 3 GB devices backed
+by slow eMMC flash, those transient unmapped file pages rapidly displace hot
+executable .text pages (libart.so, libhwui.so, framework.oat, SurfaceFlinger,
+foreground app .odex), causing 50-200 ms synchronous major-fault UI stalls on
+the very next tap.
+
+Implement two complementary, POSIX/CTS-transparent MM protections:
+  1. Adaptive sequential drop-behind (mm/readahead.c):
+     Track consecutive sequential async readahead pages on unmapped regular
+     files (!mapping_mapped(mapping)). Once a sequential buffered stream
+     exceeds 4 MB, deactivate clean, unmapped, non-dirty trailing folios
+     2 MB behind the read cursor via folio_deactivate(). Pages remain cached
+     if RAM is plentiful, but sit at the head of reclaim order the instant
+     memory tightens.
+  2. Executable folio protection (mm/vmscan.c):
+     In folio_check_references(), when a mapped VM_EXEC file-backed folio
+     has a clean PTE accessed bit under light/moderate reclaim pressure
+     (sc->priority > DEF_PRIORITY - 2), return FOLIOREF_KEEP for one extra
+     pass so deactivated read-once media streams are evicted first instead
+     of hot .text pages. Under severe pressure (sc->priority <= DEF_PRIORITY - 2),
+     normal reclaim proceeds untouched to prevent OOM.
+
+---
+ include/linux/fs.h |  1 +
+ mm/readahead.c     | 49 +++++++++++++++++++++++++++++++++++++++++++++++++
+ mm/vmscan.c        | 11 +++++++++++
+ 3 files changed, 61 insertions(+)
+
+diff --git a/include/linux/fs.h b/include/linux/fs.h
+--- a/include/linux/fs.h
++++ b/include/linux/fs.h
+@@ -942,6 +942,7 @@ struct file_ra_state {
+ 	unsigned int ra_pages;
+ 	unsigned int mmap_miss;
+ 	loff_t prev_pos;
++	unsigned long carnot_seq_pages;
+ };
+ 
+ /*
+diff --git a/mm/readahead.c b/mm/readahead.c
+--- a/mm/readahead.c
++++ b/mm/readahead.c
+@@ -540,6 +540,46 @@ static inline int ra_submit(struct readahead_control *ractl,
+ 	return actual;
+ }
+ 
++/*
++ * CarnotOS read-once sequential drop-behind:
++ * Once an unmapped sequential stream (video/feed buffer, APK unpack, media
++ * scan) crosses CARNOT_DROPBEHIND_THRESH_PAGES (4 MB), deactivate clean
++ * unmapped folios trailing CARNOT_DROPBEHIND_WINDOW_PAGES (2 MB) behind the
++ * current read index so reclaim evicts them before hot VM_EXEC code pages.
++ */
++#define CARNOT_DROPBEHIND_THRESH_PAGES	(4UL * 1024 * 1024 / PAGE_SIZE)
++#define CARNOT_DROPBEHIND_WINDOW_PAGES	(2UL * 1024 * 1024 / PAGE_SIZE)
++#define CARNOT_DROPBEHIND_BATCH_PAGES	64UL
++
++static void carnot_drop_behind_readonce(struct address_space *mapping,
++					pgoff_t index)
++{
++	pgoff_t drop_end;
++	pgoff_t drop_start;
++	struct folio_batch fbatch;
++	unsigned int i;
++
++	if (mapping_mapped(mapping) || index <= CARNOT_DROPBEHIND_WINDOW_PAGES)
++		return;
++
++	drop_end = index - CARNOT_DROPBEHIND_WINDOW_PAGES;
++	drop_start = (drop_end > CARNOT_DROPBEHIND_BATCH_PAGES) ?
++		     (drop_end - CARNOT_DROPBEHIND_BATCH_PAGES) : 0;
++
++	folio_batch_init(&fbatch);
++	filemap_get_folios(mapping, &drop_start, drop_end - 1, &fbatch);
++
++	for (i = 0; i < folio_batch_count(&fbatch); i++) {
++		struct folio *folio = fbatch.folios[i];
++
++		if (folio_mapped(folio) || folio_test_dirty(folio) ||
++		    folio_test_writeback(folio) || folio_test_locked(folio))
++			continue;
++		folio_deactivate(folio);
++	}
++	folio_batch_release(&fbatch);
++}
++
+ /*
+  * On-demand readahead design.
+  *
+@@ -630,6 +670,13 @@ static void ondemand_readahead(struct readahead_control *ractl,
+ 		ra->start += ra->size;
+ 		ra->size = get_next_ra_size(ra, max_pages);
+ 		ra->async_size = ra->size;
++		if (!mapping_mapped(ractl->mapping)) {
++			ra->carnot_seq_pages += ra->size;
++			if (ra->carnot_seq_pages >= CARNOT_DROPBEHIND_THRESH_PAGES)
++				carnot_drop_behind_readonce(ractl->mapping, index);
++		} else {
++			ra->carnot_seq_pages = 0;
++		}
+ 		goto readit;
+ 	}
+ 
+@@ -655,6 +702,8 @@ static void ondemand_readahead(struct readahead_control *ractl,
+ 		ra->start = index;
+ 		ra->size = get_init_ra_size(req_size, max_pages);
+ 		ra->async_size = ra->size > req_size ? ra->size - req_size : ra->size;
++		/* Reset sequential streak on random seek */
++		ra->carnot_seq_pages = 0;
+ 		goto readit;
+ 	}
+ 
+diff --git a/mm/vmscan.c b/mm/vmscan.c
+--- a/mm/vmscan.c
++++ b/mm/vmscan.c
+@@ -1178,6 +1178,17 @@ static enum folio_references folio_check_references(struct folio *folio,
+ 		return FOLIOREF_KEEP;
+ 	}
+ 
++	/*
++	 * CarnotOS: protect mapped VM_EXEC file pages (libart, framework.oat,
++	 * SurfaceFlinger, foreground app .odex) for one extra reclaim cycle
++	 * under light/moderate pressure so deactivated read-once video/feed
++	 * pages are reclaimed first.
++	 */
++	if ((vm_flags & VM_EXEC) && folio_is_file_lru(folio) &&
++	    folio_mapped(folio) && sc->priority > DEF_PRIORITY - 2) {
++		return FOLIOREF_KEEP;
++	}
++
+ 	/* Reclaim if clean, defer dirty folios to writeback */
+ 	if (referenced_folio && folio_is_file_lru(folio))
+ 		return FOLIOREF_RECLAIM_CLEAN;
+-- 
+2.45.0

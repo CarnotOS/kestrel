@@ -7,8 +7,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 DIST_DIR="${REPO_DIR}/dist"
 STAGE="${DIST_DIR}/module_stage"
-VERSION="${VERSION:-v0.2.0-kestrel}"
-VERSION_CODE="${VERSION_CODE:-200}"
+VERSION="${VERSION:-v0.6.0-kestrel}"
+VERSION_CODE="${VERSION_CODE:-600}"
 
 rm -rf "${STAGE}"
 mkdir -p \
@@ -39,7 +39,7 @@ name=CarnotOS Kestrel Engine
 version=${VERSION}
 versionCode=${VERSION_CODE}
 author=CarnotOS Project
-description=First-principles Android memory, PSI, MGLRU & ZRAM daemon (carnot-memd) + bare-metal Carnot Launcher & Keyboard for constrained smartphones.
+description=CarnotOS Kestrel v0.6 Play-Store-compliant compute + memory engine (carnot-memd: PSI, MGLRU, ZRAM, GMS compaction & foreground core isolation) + bare-metal Carnot Launcher & Keyboard.
 EOF
 
 cat > "${STAGE}/META-INF/com/google/android/update-binary" <<'EOF'
@@ -146,9 +146,9 @@ sf_pid="$(pidof surfaceflinger 2>/dev/null)"
 cmd package compile -m speed -f org.carnot.launcher >/dev/null 2>&1 || true
 cmd package compile -m speed -f org.carnot.ime >/dev/null 2>&1 || true
 
-# Launch persistent carnot-memd v0.5 daemon (full Dalvik VMA walk + Tier-0A compaction)
+# Launch persistent carnot-memd v0.6 daemon (Play-compliant GMS compaction + FG core isolation + full Dalvik VMA walk)
 pkill -x carnot-memd 2>/dev/null || true
-nohup "${MODDIR}/system/bin/carnot-memd" --grace 4 --swappiness 160 --ttl-ms 1500 </dev/null >/data/local/tmp/carnot_memd.log 2>&1 &
+nohup "${MODDIR}/system/bin/carnot-memd" --gms-compliant --compute-sched --grace 4 --swappiness 160 --ttl-ms 1500 </dev/null >/data/local/tmp/carnot_memd.log 2>&1 &
 EOF
 
 OUT_ZIP="${DIST_DIR}/carnot-kestrel-module.zip"

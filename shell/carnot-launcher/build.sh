@@ -31,7 +31,7 @@ javac --release 11 \
     --output "${OUT}/dex" \
     $(find "${OUT}/classes" -name '*.class')
 
-(cd "${OUT}/dex" && zip -q -u "${OUT}/unsigned.apk" classes.dex)
+(cd "${OUT}/dex" && zip -q -9 -u "${OUT}/unsigned.apk" classes.dex)
 "${BUILD_TOOLS}/zipalign" -f 4 "${OUT}/unsigned.apk" "${OUT}/aligned.apk"
 
 KEYSTORE="${DIR}/../carnot-debug.keystore"
@@ -42,6 +42,8 @@ if [ ! -f "${KEYSTORE}" ]; then
 fi
 
 "${BUILD_TOOLS}/apksigner" sign \
+    --min-sdk-version 29 \
+    --v1-signing-enabled false \
     --ks "${KEYSTORE}" \
     --ks-key-alias carnot \
     --ks-pass pass:carnot \

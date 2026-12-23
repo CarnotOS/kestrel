@@ -2,8 +2,11 @@ package org.carnot.launcher;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.BroadcastReceiver;
 import android.content.ComponentName;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
@@ -12,9 +15,11 @@ import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.BatteryManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Message;
 import android.provider.Settings;
 import android.text.Editable;
 import android.text.TextWatcher;
@@ -33,7 +38,6 @@ import java.io.FileReader;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
@@ -41,14 +45,18 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * CarnotLauncherActivity (CarnotOS Kestrel):
- * Calm, daily-driver minimalist OLED Home Shell.
+ * CarnotLauncherActivity (CarnotOS Kestrel v0.6):
+ * Calm, daily-driver minimalist OLED Home Shell (<= 20 KB APK).
  * Zero AndroidX, zero Compose, zero cached icon bitmaps, zero GPU EGL context.
+ * Play-Store ready: live package BroadcastReceiver updates app drawer without
+ * re-querying PackageManager on onResume(), plus onTrimMemory() state release.
  */
 public final class CarnotLauncherActivity extends Activity {
 
     private static final String PREFS_NAME = "carnot_shell_prefs";
     private static final String KEY_PINS = "pinned_pkgs";
+    private static final int MSG_TICK = 1;
+    private static final int MSG_RELOAD = 2;
 
     private static final class AppEntry {
         final String label;
@@ -67,27 +75,48 @@ public final class CarnotLauncherActivity extends Activity {
     private final List<AppEntry> allApps = new ArrayList<>();
     private final List<AppEntry> visibleApps = new ArrayList<>();
     private final Set<String> pinnedPkgs = new HashSet<>();
-    private final Handler handler = new Handler(Looper.getMainLooper());
-    private final SimpleDateFormat timeFmt = new SimpleDateFormat("HH:mm", Locale.getDefault());
-    private final SimpleDateFormat dateFmt = new SimpleDateFormat("EEE, d MMM", Locale.getDefault());
 
+    private final Handler handler = new Handler(Looper.getMainLooper()) {
+        @Override
+        public void handleMessage(Message msg) {
+            if (msg.what == MSG_TICK) {
+                if (!resumed) return;
+                updateClockAndHud();
+                sendEmptyMessageDelayed(MSG_TICK, 5000);
+            } else if (msg.what == MSG_RELOAD) {
+                if (!isFinishing() && !isDestroyed()) {
+                    loadApps();
+                }
+            }
+        }
+    };
+
+    private final BroadcastReceiver pkgReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null) return;
+            String act = intent.getAction();
+            if (Intent.ACTION_PACKAGE_ADDED.equals(act)
+                    || Intent.ACTION_PACKAGE_REMOVED.equals(act)
+                    || Intent.ACTION_PACKAGE_CHANGED.equals(act)) {
+                handler.removeMessages(MSG_RELOAD);
+                handler.sendEmptyMessageDelayed(MSG_RELOAD, 120);
+            }
+        }
+    };
+
+    private SimpleDateFormat timeFmt;
+    private SimpleDateFormat dateFmt;
     private TextView clockView;
     private TextView dateBattView;
     private TextView hudView;
     private LinearLayout dockRow;
     private EditText filterInput;
     private AppListAdapter adapter;
+    private AlertDialog activeDialog;
     private boolean resumed = false;
     private boolean hudExpanded = false;
-
-    private final Runnable uiTicker = new Runnable() {
-        @Override
-        public void run() {
-            if (!resumed) return;
-            updateClockAndHud();
-            handler.postDelayed(this, 5000);
-        }
-    };
+    private boolean pkgReceiverRegistered = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -133,7 +162,7 @@ public final class CarnotLauncherActivity extends Activity {
         hudLp.bottomMargin = dp(14);
         root.addView(hudView, hudLp);
 
-        // 3. One-Tap Quick Dock (Phone, Messages, Browser/Files, Settings or pinned favorites)
+        // 3. One-Tap Quick Dock (Phone, Messages, Contacts, Settings)
         dockRow = new LinearLayout(this);
         dockRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams dockLp = new LinearLayout.LayoutParams(
@@ -187,26 +216,90 @@ public final class CarnotLauncherActivity extends Activity {
 
         setContentView(root);
         loadApps();
+
+        IntentFilter pkgFilter = new IntentFilter();
+        pkgFilter.addAction(Intent.ACTION_PACKAGE_ADDED);
+        pkgFilter.addAction(Intent.ACTION_PACKAGE_REMOVED);
+        pkgFilter.addAction(Intent.ACTION_PACKAGE_CHANGED);
+        pkgFilter.addDataScheme("package");
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(pkgReceiver, pkgFilter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(pkgReceiver, pkgFilter);
+        }
+        pkgReceiverRegistered = true;
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         resumed = true;
-        // Avoid redundant PackageManager IPC storm on every Home press; load once at startup
+        // Avoid redundant PackageManager IPC on Home press; pkgReceiver keeps allApps live
         if (allApps.isEmpty()) {
             loadApps();
+        } else {
+            if (visibleApps.isEmpty()) {
+                String q = (filterInput != null && filterInput.getText() != null)
+                        ? filterInput.getText().toString() : "";
+                applyFilter(q);
+            }
+            if (dockRow != null && dockRow.getChildCount() == 0) {
+                rebuildDock();
+            }
         }
         updateClockAndHud();
-        handler.removeCallbacks(uiTicker);
-        handler.postDelayed(uiTicker, 5000);
+        handler.removeMessages(MSG_TICK);
+        handler.sendEmptyMessageDelayed(MSG_TICK, 5000);
     }
 
     @Override
     protected void onPause() {
         resumed = false;
-        handler.removeCallbacks(uiTicker);
+        handler.removeMessages(MSG_TICK);
         super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        handler.removeCallbacksAndMessages(null);
+        dismissDialog();
+        if (pkgReceiverRegistered) {
+            pkgReceiverRegistered = false;
+            try {
+                unregisterReceiver(pkgReceiver);
+            } catch (Throwable ignored) {}
+        }
+        super.onDestroy();
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_UI_HIDDEN) {
+            hudExpanded = false;
+            dismissDialog();
+            timeFmt = null;
+            dateFmt = null;
+            if (!resumed) {
+                handler.removeMessages(MSG_TICK);
+                if (!visibleApps.isEmpty()) {
+                    visibleApps.clear();
+                    if (adapter != null) adapter.notifyDataSetChanged();
+                }
+            }
+        }
+        if (level >= TRIM_MEMORY_MODERATE && !resumed && dockRow != null) {
+            dockRow.removeAllViews();
+        }
+    }
+
+    private void dismissDialog() {
+        if (activeDialog != null) {
+            try {
+                if (activeDialog.isShowing()) activeDialog.dismiss();
+            } catch (Throwable ignored) {}
+            activeDialog = null;
+        }
     }
 
     @Override
@@ -235,14 +328,16 @@ public final class CarnotLauncherActivity extends Activity {
     }
 
     private void showAppMenu(AppEntry entry) {
+        dismissDialog();
         boolean isPinned = pinnedPkgs.contains(entry.pkg);
         String[] items = new String[] {
             isPinned ? "Unpin from top" : "Pin to top",
             "App info"
         };
-        new AlertDialog.Builder(this)
+        activeDialog = new AlertDialog.Builder(this)
                 .setTitle(entry.label)
                 .setItems(items, (d, which) -> {
+                    activeDialog = null;
                     if (which == 0) {
                         togglePin(entry.pkg);
                     } else if (which == 1) {
@@ -257,32 +352,31 @@ public final class CarnotLauncherActivity extends Activity {
 
     private void loadApps() {
         PackageManager pm = getPackageManager();
+        if (pm == null) return;
         Intent query = new Intent(Intent.ACTION_MAIN);
         query.addCategory(Intent.CATEGORY_LAUNCHER);
         List<ResolveInfo> infos = pm.queryIntentActivities(query, 0);
 
         allApps.clear();
         String selfPkg = getPackageName();
-        for (ResolveInfo ri : infos) {
-            if (ri.activityInfo == null) continue;
-            if (selfPkg.equals(ri.activityInfo.packageName)) continue;
-            CharSequence cs = ri.loadLabel(pm);
-            String label = (cs != null && cs.length() > 0) ? cs.toString() : ri.activityInfo.packageName;
-            allApps.add(new AppEntry(label, ri.activityInfo.packageName, ri.activityInfo.name));
+        if (infos != null) {
+            for (ResolveInfo ri : infos) {
+                if (ri == null || ri.activityInfo == null) continue;
+                if (selfPkg.equals(ri.activityInfo.packageName)) continue;
+                CharSequence cs = ri.loadLabel(pm);
+                String label = (cs != null && cs.length() > 0) ? cs.toString() : ri.activityInfo.packageName;
+                allApps.add(new AppEntry(label, ri.activityInfo.packageName, ri.activityInfo.name));
+            }
         }
         sortAndRefresh();
         rebuildDock();
     }
 
     private void sortAndRefresh() {
-        Collections.sort(allApps, new Comparator<AppEntry>() {
-            @Override
-            public int compare(AppEntry a, AppEntry b) {
-                boolean ap = pinnedPkgs.contains(a.pkg);
-                boolean bp = pinnedPkgs.contains(b.pkg);
-                if (ap != bp) return ap ? -1 : 1;
-                return a.labelLower.compareTo(b.labelLower);
-            }
+        Collections.sort(allApps, (a, b) -> {
+            boolean ap = pinnedPkgs.contains(a.pkg);
+            boolean bp = pinnedPkgs.contains(b.pkg);
+            return (ap != bp) ? (ap ? -1 : 1) : a.labelLower.compareTo(b.labelLower);
         });
         String q = (filterInput != null && filterInput.getText() != null)
                 ? filterInput.getText().toString() : "";
@@ -290,6 +384,7 @@ public final class CarnotLauncherActivity extends Activity {
     }
 
     private void rebuildDock() {
+        if (dockRow == null) return;
         dockRow.removeAllViews();
         String[][] defaults = {
             {"Phone", "dialer"},
@@ -333,7 +428,7 @@ public final class CarnotLauncherActivity extends Activity {
                 visibleApps.add(e);
             }
         }
-        adapter.notifyDataSetChanged();
+        if (adapter != null) adapter.notifyDataSetChanged();
     }
 
     private void launchApp(AppEntry entry) {
@@ -343,11 +438,13 @@ public final class CarnotLauncherActivity extends Activity {
             intent.setComponent(new ComponentName(entry.pkg, entry.cls));
             intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
             startActivity(intent);
-        } catch (Throwable ignored) {
-        }
+        } catch (Throwable ignored) {}
     }
 
     private void updateClockAndHud() {
+        if (timeFmt == null) timeFmt = new SimpleDateFormat("HH:mm", Locale.getDefault());
+        if (dateFmt == null) dateFmt = new SimpleDateFormat("EEE, d MMM", Locale.getDefault());
+
         Date now = new Date();
         clockView.setText(timeFmt.format(now));
 
@@ -372,6 +469,8 @@ public final class CarnotLauncherActivity extends Activity {
         } catch (Throwable ignored) {}
 
         String reclaimed = "0", coldOps = "0", psiSome = "0.00", memdRss = "?", frozen = "0";
+        long sysuiDramKb = -1L, gmsDramKb = -1L;
+        String fgBoosted = "--";
         try (BufferedReader br = new BufferedReader(new FileReader("/data/local/tmp/carnot_memd_status.txt"))) {
             String line;
             while ((line = br.readLine()) != null) {
@@ -380,12 +479,18 @@ public final class CarnotLauncherActivity extends Activity {
                 else if (line.startsWith("psi_some_avg10=")) psiSome = line.substring(15).trim();
                 else if (line.startsWith("self_rss_kb=")) memdRss = line.substring(12).trim();
                 else if (line.startsWith("frozen_active=")) frozen = line.substring(14).trim();
+                else if (line.startsWith("sysui_dram_kb=")) sysuiDramKb = parseLongSafe(line.substring(14), -1L);
+                else if (line.startsWith("gms_dram_kb=")) gmsDramKb = parseLongSafe(line.substring(12), -1L);
+                else if (line.startsWith("fg_boosted_threads=")) {
+                    String s = line.substring(19).trim();
+                    if (!s.isEmpty()) fgBoosted = s;
+                }
             }
         } catch (Throwable ignored) {}
 
         long totalMb = totalKb / 1024;
         long availMb = availKb / 1024;
-        long swapUsedMb = (swapTotalKb - swapFreeKb) / 1024;
+        long swapUsedMb = Math.max(0L, (swapTotalKb - swapFreeKb) / 1024);
 
         if (!hudExpanded) {
             hudView.setText(String.format(Locale.US,
@@ -393,18 +498,37 @@ public final class CarnotLauncherActivity extends Activity {
                     availMb, totalMb, swapUsedMb, psiSome));
         } else {
             hudView.setText(String.format(Locale.US,
-                    "RAM %d / %d MB free  |  ZRAM %d MB  |  PSI %s%%\n" +
-                    "carnot-memd %s KB | Frozen %s | Cool %s | Reclaimed %s MB",
-                    availMb, totalMb, swapUsedMb, psiSome, memdRss, frozen, coldOps, reclaimed));
+                    "RAM %d/%d MB free | ZRAM %dM | PSI %s%%\n" +
+                    "memd %sK | Frz %s | Cool %s | Recl %sM\n" +
+                    "DRAM SysUI %s | GMS %s | FG boost %s",
+                    availMb, totalMb, swapUsedMb, psiSome,
+                    memdRss, frozen, coldOps, reclaimed,
+                    fmtKb(sysuiDramKb), fmtKb(gmsDramKb), fgBoosted));
         }
     }
 
-    private static long parseKb(String line) {
-        String[] parts = line.trim().split("\\s+");
-        if (parts.length >= 2) {
-            try { return Long.parseLong(parts[1]); } catch (NumberFormatException ignored) {}
+    private static String fmtKb(long kb) {
+        if (kb < 0) return "--";
+        return (kb >= 1024) ? ((kb / 1024) + "M") : (kb + "K");
+    }
+
+    private static long parseLongSafe(String raw, long fallback) {
+        int i = 0, len = raw.length();
+        while (i < len && raw.charAt(i) <= ' ') i++;
+        long v = 0;
+        boolean any = false;
+        while (i < len) {
+            char c = raw.charAt(i++);
+            if (c < '0' || c > '9') break;
+            v = v * 10 + (c - '0');
+            any = true;
         }
-        return 0;
+        return any ? v : fallback;
+    }
+
+    private static long parseKb(String line) {
+        int i = line.indexOf(':');
+        return (i < 0) ? 0L : parseLongSafe(line.substring(i + 1), 0L);
     }
 
     private int dp(int v) {

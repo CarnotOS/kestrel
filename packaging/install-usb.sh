@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# CarnotOS Kestrel — Real-Phone USB Installer (Works on BOTH non-root & rooted Android 10-15 phones!)
+# CarnotOS Kestrel v0.6 - Real-Phone USB Installer (Works on BOTH non-root & rooted Android 10-15 phones!)
 #
 # Non-root mode (works on locked-bootloader budget phones):
-#   - Installs CarnotLauncher (19 KB) & CarnotIME (14 KB)
+#   - Installs CarnotLauncher (16 KB) & CarnotIME (16 KB)
 #   - Activates Carnot Keyboard & sets default Home Launcher
 #   - Disables real-time compositor blurs & trims sluggish animations
 #   - Optionally trims safe non-essential preinstalled bloat (--debloat)
 #
 # Root mode (auto-detected via `adb root` or `su`):
-#   - Also pushes ABI-matched carnot-memd (arm64-v8a or armeabi-v7a)
-#   - Applies kernel MGLRU + ZRAM + PSI + two-stage MADV_COLD/PAGEOUT engine
+#   - Also pushes ABI-matched carnot-memd v0.6 (arm64-v8a or armeabi-v7a)
+#   - Applies kernel MGLRU + ZRAM + PSI + Play-compliant GMS compaction + FG core isolation
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -91,9 +91,9 @@ if [ "${HAS_ROOT}" != "0" ]; then
         echo "[carnot-usb] Root detected! Deploying carnot-memd (${ABI})..."
         adb_run push "${BIN_PATH}" /data/local/tmp/carnot-memd
         if [ "${HAS_ROOT}" = "1" ]; then
-            adb_run shell "chmod 755 /data/local/tmp/carnot-memd; logcat -G 64K 2>/dev/null || true; sf=\$(pidof surfaceflinger 2>/dev/null); [ -n \"\$sf\" ] && renice -n -10 -p \$sf 2>/dev/null || true; cmd package compile -m speed -f org.carnot.launcher >/dev/null 2>&1 || true; cmd package compile -m speed -f org.carnot.ime >/dev/null 2>&1 || true; pkill -x carnot-memd 2>/dev/null || true; nohup /data/local/tmp/carnot-memd --grace 4 --swappiness 160 --ttl-ms 1500 </dev/null >/data/local/tmp/carnot_memd.log 2>&1 &"
+            adb_run shell "chmod 755 /data/local/tmp/carnot-memd; logcat -G 64K 2>/dev/null || true; sf=\$(pidof surfaceflinger 2>/dev/null); [ -n \"\$sf\" ] && renice -n -10 -p \$sf 2>/dev/null || true; cmd package compile -m speed -f org.carnot.launcher >/dev/null 2>&1 || true; cmd package compile -m speed -f org.carnot.ime >/dev/null 2>&1 || true; pkill -x carnot-memd 2>/dev/null || true; nohup /data/local/tmp/carnot-memd --gms-compliant --compute-sched --grace 4 --swappiness 160 --ttl-ms 1500 </dev/null >/data/local/tmp/carnot_memd.log 2>&1 &"
         else
-            adb_run shell "su -c 'chmod 755 /data/local/tmp/carnot-memd; logcat -G 64K 2>/dev/null || true; pkill -x carnot-memd 2>/dev/null || true; nohup /data/local/tmp/carnot-memd --grace 4 --swappiness 160 --ttl-ms 1500 </dev/null >/data/local/tmp/carnot_memd.log 2>&1 &'"
+            adb_run shell "su -c 'chmod 755 /data/local/tmp/carnot-memd; logcat -G 64K 2>/dev/null || true; pkill -x carnot-memd 2>/dev/null || true; nohup /data/local/tmp/carnot-memd --gms-compliant --compute-sched --grace 4 --swappiness 160 --ttl-ms 1500 </dev/null >/data/local/tmp/carnot_memd.log 2>&1 &'"
         fi
         sleep 2
         adb_run shell "cat /data/local/tmp/carnot_memd_status.txt 2>/dev/null || true"

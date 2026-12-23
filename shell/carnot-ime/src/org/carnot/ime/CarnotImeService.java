@@ -19,15 +19,16 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 
 /**
- * CarnotImeService (CarnotOS Kestrel):
- * Daily-driver Single-View CPU-Canvas Keyboard (~14 KB APK, ~12 MB PSS).
+ * CarnotImeService (CarnotOS Kestrel v0.6):
+ * Daily-driver Single-View CPU-Canvas Keyboard (<= 18 KB APK, ~12 MB PSS).
  *
  * Features built with zero external dependencies and zero PopupWindow allocations:
  *   - Dedicated top number row (1-0) + full QWERTY + two symbol layers (?123 / #+=)
  *   - Auto-capitalization after sentences + double-tap Shift for CAPS LOCK
  *   - Continuous long-press Backspace deletion
  *   - Spacebar horizontal swipe to move text cursor left/right
- *   - Inline Canvas key-press preview badge + haptic tap feedback
+ *   - Android 15 bottom navigation bar inset clearance
+ *   - Clean resource release on onWindowHidden() and onTrimMemory()
  */
 public final class CarnotImeService extends InputMethodService {
 
@@ -45,6 +46,42 @@ public final class CarnotImeService extends InputMethodService {
         if (keyboardView != null) {
             keyboardView.updateAutoCap(info);
         }
+    }
+
+    @Override
+    public void onFinishInputView(boolean finishingInput) {
+        super.onFinishInputView(finishingInput);
+        if (keyboardView != null) {
+            keyboardView.resetInteractionState();
+        }
+    }
+
+    @Override
+    public void onWindowHidden() {
+        super.onWindowHidden();
+        if (keyboardView != null) {
+            keyboardView.releaseTransientResources();
+        }
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (keyboardView == null) return;
+        if (level >= TRIM_MEMORY_UI_HIDDEN || (!isInputViewShown() && level >= TRIM_MEMORY_RUNNING_LOW)) {
+            keyboardView.releaseTransientResources();
+        } else if (level >= TRIM_MEMORY_RUNNING_CRITICAL) {
+            keyboardView.resetInteractionState();
+        }
+    }
+
+    @Override
+    public void onDestroy() {
+        if (keyboardView != null) {
+            keyboardView.releaseTransientResources();
+            keyboardView = null;
+        }
+        super.onDestroy();
     }
 
     private void commitKey(String key) {
@@ -93,12 +130,12 @@ public final class CarnotImeService extends InputMethodService {
             {"ABC",",","SPACE",".","RET"}
         };
 
-        private final Paint bgPaint = new Paint();
-        private final Paint keyPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint specialKeyPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint activePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint previewBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private Paint bgPaint;
+        private Paint keyPaint;
+        private Paint specialKeyPaint;
+        private Paint activePaint;
+        private Paint previewBgPaint;
+        private Paint textPaint;
         private final RectF rect = new RectF();
         private final RectF previewRect = new RectF();
         private final Handler handler = new Handler(Looper.getMainLooper());
@@ -132,13 +169,7 @@ public final class CarnotImeService extends InputMethodService {
 
         KeyboardCanvasView(Context ctx) {
             super(ctx);
-            bgPaint.setColor(Color.rgb(10, 12, 14));
-            keyPaint.setColor(Color.rgb(34, 38, 44));
-            specialKeyPaint.setColor(Color.rgb(24, 28, 34));
-            activePaint.setColor(Color.rgb(68, 165, 122));
-            previewBgPaint.setColor(Color.rgb(52, 60, 70));
-            textPaint.setColor(Color.WHITE);
-            textPaint.setTextAlign(Paint.Align.CENTER);
+            ensurePaints();
 
             // Android 15 edge-to-edge IME navigation bar clearance (prevents bottom row overlap)
             navBottomInset = (int) (44 * getResources().getDisplayMetrics().density + 0.5f);
@@ -153,6 +184,52 @@ public final class CarnotImeService extends InputMethodService {
                 }
                 return insets;
             });
+        }
+
+        private void ensurePaints() {
+            if (bgPaint != null) return;
+            bgPaint = new Paint();
+            bgPaint.setColor(Color.rgb(10, 12, 14));
+            keyPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            keyPaint.setColor(Color.rgb(34, 38, 44));
+            specialKeyPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            specialKeyPaint.setColor(Color.rgb(24, 28, 34));
+            activePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            activePaint.setColor(Color.rgb(68, 165, 122));
+            previewBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            previewBgPaint.setColor(Color.rgb(52, 60, 70));
+            textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            textPaint.setColor(Color.WHITE);
+            textPaint.setTextAlign(Paint.Align.CENTER);
+        }
+
+        void resetInteractionState() {
+            handler.removeCallbacks(repeatDelete);
+            activeRow = -1;
+            activeCol = -1;
+            spaceSliding = false;
+            spaceAnchorX = 0f;
+            lastShiftTapMs = 0L;
+        }
+
+        void releaseTransientResources() {
+            resetInteractionState();
+            handler.removeCallbacksAndMessages(null);
+            shifted = false;
+            capsLock = false;
+            mode = 0;
+            bgPaint = null;
+            keyPaint = null;
+            specialKeyPaint = null;
+            activePaint = null;
+            previewBgPaint = null;
+            textPaint = null;
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            releaseTransientResources();
+            super.onDetachedFromWindow();
         }
 
         void updateAutoCap(EditorInfo info) {
@@ -193,6 +270,7 @@ public final class CarnotImeService extends InputMethodService {
 
         @Override
         protected void onDraw(Canvas c) {
+            ensurePaints();
             int w = getWidth();
             int h = getHeight();
             c.drawRect(0, 0, w, h, bgPaint);

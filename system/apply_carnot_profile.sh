@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploys CarnotOS 0.1 "Kestrel" stack onto a running rooted Android 15 device/simulator
+# Deploys CarnotOS Kestrel v0.6 stack onto a running rooted Android 15 device/simulator
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -19,11 +19,11 @@ adb_s shell "pkill -x kestrel-memd 2>/dev/null || true; pkill -x carnot-memd 2>/
 adb_s shell "pm uninstall org.kestrel.launcher >/dev/null 2>&1 || true; pm uninstall org.kestrel.ime >/dev/null 2>&1 || true"
 adb_s shell "rm -f /data/local/tmp/kestrel-memd /data/local/tmp/kestrel_memd_status.txt"
 
-echo "[carnot-deploy] 2/5 Pushing & launching carnot-memd v0.5 (PSI + MGLRU + full Dalvik VMA Tier-0/1/2 engine)..."
+echo "[carnot-deploy] 2/5 Pushing & launching carnot-memd v0.6 (PSI + MGLRU + GMS-compliant compaction + FG core isolation)..."
 adb_s push "${REPO_DIR}/daemons/carnot-memd/build/arm64-v8a/carnot-memd" /data/local/tmp/carnot-memd
 adb_s shell "chmod 755 /data/local/tmp/carnot-memd"
 adb_s shell "logcat -G 64K 2>/dev/null || true; sf=\$(pidof surfaceflinger 2>/dev/null); [ -n \"\$sf\" ] && renice -n -10 -p \$sf 2>/dev/null || true"
-adb_s shell "nohup /data/local/tmp/carnot-memd --grace 4 --swappiness 160 --ttl-ms 1500 </dev/null >/data/local/tmp/carnot_memd.log 2>&1 &"
+adb_s shell "nohup /data/local/tmp/carnot-memd --gms-compliant --compute-sched --grace 4 --swappiness 160 --ttl-ms 1500 </dev/null >/data/local/tmp/carnot_memd.log 2>&1 &"
 sleep 1
 adb_s shell "cat /data/local/tmp/carnot_memd.log"
 
@@ -96,8 +96,8 @@ adb_s shell "
     setprop debug.hwui.skia_atrace_enabled false
 "
 
-echo "[carnot-deploy] 5/5 Launching CarnotOS 0.1 Kestrel Shell..."
+echo "[carnot-deploy] 5/5 Launching CarnotOS Kestrel v0.6 Shell..."
 adb_s shell "am start -n org.carnot.launcher/.CarnotLauncherActivity >/dev/null 2>&1 || true"
 sleep 5
 adb_s shell "cat /data/local/tmp/carnot_memd_status.txt 2>/dev/null || true"
-echo "[carnot-deploy] CarnotOS 0.1 Kestrel ACTIVE."
+echo "[carnot-deploy] CarnotOS Kestrel v0.6 ACTIVE."

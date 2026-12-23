@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """
-CarnotOS Kestrel — Multi-Metric Recursive Optimization Scorecard & Ledger
+CarnotOS Kestrel - Multi-Metric Recursive Optimization Scorecard & Ledger
 
-Evaluates every optimization round against Stock Android 15 across 8 real
-hardware metrics, computes per-metric speedup/reduction multipliers (targeting
-2x-10x toward the physical Carnot limit), and maintains an auditable ledger.
+Evaluates every optimization round against Stock Android 15 across real
+hardware metrics (including /proc/<pid>/smaps_rollup physical DRAM vs SwapPss
+and GMS/Play Store compliance state), computes per-metric speedup/reduction
+multipliers (targeting 2x-10x toward the physical Carnot limit), and maintains
+an auditable ledger.
 """
 
 import argparse
@@ -59,6 +61,49 @@ def extract_clean_scroll_metrics(rep: dict) -> dict:
     }
 
 
+def detect_gms_mode(rep: dict) -> str:
+    meta = rep.get("meta") or {}
+    if "gms_play_mode" in meta:
+        return meta["gms_play_mode"]
+    if "gms_enabled" in meta:
+        return "enabled" if meta["gms_enabled"] else "disabled"
+    gms_mb = (
+        (rep.get("idle") or {})
+        .get("dumpsys_meminfo", {})
+        .get("key_resident_mb", {})
+        .get("gms_total", 0.0)
+    )
+    return "enabled (inferred)" if gms_mb and gms_mb > 0 else "disabled (inferred)"
+
+
+def extract_physical_dram(rep: dict) -> dict:
+    sr = (rep.get("idle") or {}).get("smaps_rollup")
+    if not sr:
+        return {}
+    keys = [
+        "system_server",
+        "com.android.systemui",
+        "launcher",
+        "ime",
+        "gms_total",
+        "carnot-memd",
+    ]
+    out = {}
+    for k in keys:
+        entry = sr.get(k) or {}
+        out[k] = {
+            "dram_pss_mb": entry.get("dram_pss_mb", 0.0),
+            "swap_pss_mb": entry.get("swap_pss_mb", 0.0),
+            "total_pss_mb": entry.get("total_pss_mb", 0.0),
+        }
+    out["shell_plus_ime"] = {
+        "dram_pss_mb": round(out["launcher"]["dram_pss_mb"] + out["ime"]["dram_pss_mb"], 2),
+        "swap_pss_mb": round(out["launcher"]["swap_pss_mb"] + out["ime"]["swap_pss_mb"], 2),
+        "total_pss_mb": round(out["launcher"]["total_pss_mb"] + out["ime"]["total_pss_mb"], 2),
+    }
+    return out
+
+
 def score_run(stock: dict, cand: dict) -> dict:
     s_pm, c_pm = stock["idle"]["proc_meminfo_mb"], cand["idle"]["proc_meminfo_mb"]
     s_ds, c_ds = stock["idle"]["dumpsys_meminfo"]["summary_mb"], cand["idle"]["dumpsys_meminfo"]["summary_mb"]
@@ -68,8 +113,8 @@ def score_run(stock: dict, cand: dict) -> dict:
     s_shell_ime = round(s_kr["launcher"] + s_kr["ime_keyboard"], 2)
     c_shell_ime = round(c_kr["launcher"] + c_kr["ime_keyboard"], 2)
 
-    s_zram_phys = stock.get("post_stress", stock["idle"])["zram"].get("mem_used_total_mb", 0.0)
-    c_zram_phys = cand.get("post_stress", cand["idle"])["zram"].get("mem_used_total_mb", 0.0)
+    s_zram_phys = (stock.get("post_stress") or stock["idle"])["zram"].get("mem_used_total_mb", 0.0)
+    c_zram_phys = (cand.get("post_stress") or cand["idle"])["zram"].get("mem_used_total_mb", 0.0)
 
     metrics = [
         ("Idle MemAvailable (MB)", s_pm["MemAvailable"], c_pm["MemAvailable"], True),
@@ -110,13 +155,25 @@ def score_run(stock: dict, cand: dict) -> dict:
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
         "carnot_efficiency_index": cei,
         "survival_pct": c_wl["survival_pct"],
+        "gms_play_mode": {
+            "baseline": detect_gms_mode(stock),
+            "current": detect_gms_mode(cand),
+        },
+        "physical_dram_mb": {
+            "baseline": extract_physical_dram(stock),
+            "current": extract_physical_dram(cand),
+        },
         "metrics": scored,
     }
 
 
 def render_table(sc: dict) -> str:
+    gms = sc.get("gms_play_mode") or {}
+    gms_tag = ""
+    if gms:
+        gms_tag = f"  |  GMS/Play: `{gms.get('current', 'unknown')}` (baseline: `{gms.get('baseline', 'unknown')}`)"
     lines = [
-        f"### Scorecard: `{sc['label']}` vs `{sc['baseline']}`  |  **Carnot Efficiency Index: `{sc['carnot_efficiency_index']}x`** (Warm Survival: `{sc['survival_pct']}%`)",
+        f"### Scorecard: `{sc['label']}` vs `{sc['baseline']}`  |  **Carnot Efficiency Index: `{sc['carnot_efficiency_index']}x`** (Warm Survival: `{sc['survival_pct']}%`){gms_tag}",
         "",
         "| Metric | Stock Baseline | Current | Factor (vs Stock) |",
         "|---|---:|---:|---:|",
@@ -124,6 +181,34 @@ def render_table(sc: dict) -> str:
     for m in sc["metrics"]:
         mult_s = f"**{m['multiplier']}x**" if m["multiplier"] is not None else "n/a"
         lines.append(f"| {m['metric']} | {m['stock']} | {m['current']} | {mult_s} |")
+
+    pd = sc.get("physical_dram_mb") or {}
+    cur_pd = pd.get("current") or {}
+    base_pd = pd.get("baseline") or {}
+    if cur_pd or base_pd:
+        lines += [
+            "",
+            "#### Physical DRAM Breakdown (`/proc/<pid>/smaps_rollup`, Pss excluding SwapPss)",
+            "",
+            "| Process | Baseline Phys DRAM (SwapPss) | Current Phys DRAM (SwapPss) |",
+            "|---|---:|---:|",
+        ]
+        order = [
+            ("system_server", "system_server"),
+            ("com.android.systemui", "com.android.systemui"),
+            ("launcher", "launcher"),
+            ("ime", "ime"),
+            ("shell_plus_ime", "shell + ime"),
+            ("gms_total", "gms_total"),
+            ("carnot-memd", "carnot-memd"),
+        ]
+        def _fmt_pd(d, key):
+            if not d or key not in d:
+                return "n/a"
+            e = d[key]
+            return f"{e['dram_pss_mb']} MB ({e['swap_pss_mb']} MB swap)"
+        for key, label in order:
+            lines.append(f"| `{label}` | {_fmt_pd(base_pd, key)} | {_fmt_pd(cur_pd, key)} |")
     return "\n".join(lines) + "\n"
 
 

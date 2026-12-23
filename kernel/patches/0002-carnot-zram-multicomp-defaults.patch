@@ -1,0 +1,66 @@
+From: CarnotOS Project <dev@carnot-os.org>
+Subject: [PATCH] zram: CarnotOS LZ4 primary + ZSTD idle recompression defaults
+
+On constrained 1.5 GB - 3 GB mobile devices with slow eMMC storage, ZRAM
+compression choice is a direct latency-vs-capacity trade-off:
+  - LZ4 compresses and decompresses in single-digit microseconds, preventing
+    interactive UI frame drops during foreground swap-in/swap-out bursts.
+  - ZSTD achieves ~25-40% higher compression ratio on cold anonymous heaps
+    (cached Play Store apps, SystemUI, WebView) when run asynchronously on
+    idle pages via Linux's CONFIG_ZRAM_MULTI_COMP recompression pipeline.
+
+Configure zram_drv so that whenever CONFIG_ZRAM_MULTI_COMP is enabled,
+ZRAM_PRIMARY_COMP stays on fast LZ4 (CONFIG_ZRAM_DEF_COMP="lz4") and
+ZRAM_SECONDARY_COMP is pre-armed with ZSTD via kstrdup() at device creation
+time (overridable via module param zram.default_recomp=none or sysfs
+recomp_algorithm). This eliminates boot-time init races and lets
+carnot-memd immediately trigger `echo "type=idle" > /sys/block/zram0/recompress`.
+
+---
+ drivers/block/zram/zram_drv.c | 25 +++++++++++++++++++++++++
+ 1 file changed, 25 insertions(+)
+
+diff --git a/drivers/block/zram/zram_drv.c b/drivers/block/zram/zram_drv.c
+--- a/drivers/block/zram/zram_drv.c
++++ b/drivers/block/zram/zram_drv.c
+@@ -42,6 +42,13 @@ static DEFINE_MUTEX(zram_index_mutex);
+ static int zram_major;
+ static const char *default_compressor = CONFIG_ZRAM_DEF_COMP;
+ 
++#ifdef CONFIG_ZRAM_MULTI_COMP
++static const char *default_recomp = "zstd";
++module_param(default_recomp, charp, 0444);
++MODULE_PARM_DESC(default_recomp,
++		 "Default secondary ZRAM recompression algorithm (\"none\" to disable)");
++#endif
++
+ /* Module params (documentation at end) */
+ static unsigned int num_devices = 1;
+ /*
+@@ -2348,6 +2355,24 @@ static int zram_add(void)
+ 	zram->comp_algs[ZRAM_PRIMARY_COMP] = default_compressor;
+ 	zram->num_active_comps = 1;
+ 
++#ifdef CONFIG_ZRAM_MULTI_COMP
++	/*
++	 * CarnotOS: pre-arm ZSTD as secondary idle recompression tier while
++	 * keeping fast LZ4 on the primary foreground pageout path. Allocate
++	 * with kstrdup() to match zram_remove() / recomp_algorithm_store()
++	 * kfree() ownership semantics.
++	 */
++	if (default_recomp && strcmp(default_recomp, "none") != 0 &&
++	    zcomp_available_algorithm(default_recomp)) {
++		zram->comp_algs[ZRAM_SECONDARY_COMP] =
++			kstrdup(default_recomp, GFP_KERNEL);
++		if (zram->comp_algs[ZRAM_SECONDARY_COMP])
++			zram->num_active_comps = 2;
++		else
++			pr_warn("zram%d: failed to arm default recomp %s\n",
++				device_id, default_recomp);
++	}
++#endif
+ 	/*
+ 	 * zram_devices_mutex protects zram->disksize and zram->init_lock
+ 	 * setup during gendisk registration.
+-- 
+2.45.0

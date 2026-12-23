@@ -15,10 +15,12 @@ TOOLCHAIN := $(NDK_ROOT)/toolchains/llvm/prebuilt/$(HOST_TAG)/bin
 # Target API 29 (Android 10+) for broad compatibility with real older budget phones
 CC_ARM64  := $(TOOLCHAIN)/aarch64-linux-android29-clang
 CC_ARM32  := $(TOOLCHAIN)/armv7a-linux-androideabi29-clang
+STRIP     := $(TOOLCHAIN)/llvm-strip
 
-CFLAGS    := -std=c11 -Os -flto -Wall -Wextra -Werror \
-             -ffunction-sections -fdata-sections -fPIE
-LDFLAGS   := -flto -pie -Wl,--gc-sections -s
+CFLAGS    := -std=c11 -Oz -flto -Wall -Wextra -Werror \
+             -fno-asynchronous-unwind-tables -fno-unwind-tables \
+             -fmerge-all-constants -ffunction-sections -fdata-sections -fPIE
+LDFLAGS   := -flto -pie -Wl,--gc-sections -Wl,--icf=all -s
 
 OUT_DIR   := build
 BIN_ARM64 := $(OUT_DIR)/arm64-v8a/carnot-memd
@@ -33,11 +35,13 @@ carnot-memd: $(BIN_ARM64)
 $(BIN_ARM64): carnot_memd.c
 	@mkdir -p $(dir $@)
 	$(CC_ARM64) $(CFLAGS) $< -o $@ $(LDFLAGS)
+	$(STRIP) --strip-all -R .comment $@
 	@ls -lh $@
 
 $(BIN_ARM32): carnot_memd.c
 	@mkdir -p $(dir $@)
 	$(CC_ARM32) $(CFLAGS) -march=armv7-a -mthumb $< -o $@ $(LDFLAGS)
+	$(STRIP) --strip-all -R .comment $@
 	@ls -lh $@
 
 clean:

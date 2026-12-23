@@ -55,6 +55,21 @@ def main():
     add("carnot-memd Daemon PSS", bi_k.get("carnot_memd", bi_k.get("kestrel_memd", 0.0)), ai_k.get("carnot_memd", 0.0), " MB", lower=True)
     add("ZRAM Compression Ratio", b["idle"]["zram"].get("compression_ratio", 0), a["idle"]["zram"].get("compression_ratio", 0), "x", lower=False)
 
+    if b["idle"].get("smaps_rollup") or a["idle"].get("smaps_rollup"):
+        bsr = b["idle"].get("smaps_rollup") or {}
+        asr = a["idle"].get("smaps_rollup") or {}
+        for key, title in [
+            ("system_server", "system_server Phys DRAM (smaps_rollup)"),
+            ("com.android.systemui", "SystemUI Phys DRAM (smaps_rollup)"),
+            ("launcher", "Launcher Phys DRAM (smaps_rollup)"),
+            ("ime", "IME Phys DRAM (smaps_rollup)"),
+            ("gms_total", "GMS Total Phys DRAM (smaps_rollup)"),
+            ("carnot-memd", "carnot-memd Phys DRAM (smaps_rollup)"),
+        ]:
+            bv = bsr.get(key, {}).get("dram_pss_mb") if key in bsr else None
+            av = asr.get(key, {}).get("dram_pss_mb") if key in asr else None
+            add(title, bv, av, " MB", lower=True)
+
     if b.get("workload") and a.get("workload"):
         bw, aw = b["workload"], a["workload"]
         add("Avg Cold Launch Latency", bw["avg_cold_launch_ms"], aw["avg_cold_launch_ms"], " ms", lower=True)
@@ -70,11 +85,13 @@ def main():
 
     bl_launcher = b["meta"]["default_launcher"].splitlines()[0]
     al_launcher = a["meta"]["default_launcher"].splitlines()[0]
+    bl_gms = b["meta"].get("gms_play_mode", "enabled (inferred)" if bi_k.get("gms_total", 0) > 0 else "disabled (inferred)")
+    al_gms = a["meta"].get("gms_play_mode", "enabled (inferred)" if ai_k.get("gms_total", 0) > 0 else "disabled (inferred)")
     lines = [
         f"# CarnotOS Benchmark Comparison: `{b_label}` vs `{a_label}`",
         "",
-        f"- **Baseline:** `{b_label}` | Android {b['meta']['android_release']} | RAM {bi_pm['MemTotal']} MB | CPUs {b['meta']['cpus']} | Launcher `{bl_launcher}` | IME `{b['meta']['default_ime']}`",
-        f"- **CarnotOS:** `{a_label}` | Android {a['meta']['android_release']} | RAM {ai_pm['MemTotal']} MB | CPUs {a['meta']['cpus']} | Launcher `{al_launcher}` | IME `{a['meta']['default_ime']}`",
+        f"- **Baseline:** `{b_label}` | Android {b['meta']['android_release']} | RAM {bi_pm['MemTotal']} MB | CPUs {b['meta']['cpus']} | GMS/Play `{bl_gms}` | Launcher `{bl_launcher}` | IME `{b['meta']['default_ime']}`",
+        f"- **CarnotOS:** `{a_label}` | Android {a['meta']['android_release']} | RAM {ai_pm['MemTotal']} MB | CPUs {a['meta']['cpus']} | GMS/Play `{al_gms}` | Launcher `{al_launcher}` | IME `{a['meta']['default_ime']}`",
         "",
         f"| Metric | {b_label} | {a_label} | Delta |",
         "|---|---:|---:|---|",

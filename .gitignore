@@ -2,6 +2,8 @@
 dist/
 kernel/src/
 kernel/out/
+kernel/sched_ext/*.o
+kernel/sched_ext/*.o.check
 shell/*/build/
 shell/*.keystore
 daemons/carnot-memd/build/
