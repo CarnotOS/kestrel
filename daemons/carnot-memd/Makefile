@@ -1,21 +1,46 @@
-# CarnotOS 0.1 "Kestrel" — carnot-memd ARM64 NDK Build
+# CarnotOS Kestrel — Multi-ABI ARM64 + ARM32 Android NDK Build
+# Many real 2 GB budget phones (Redmi A-series, Unisoc SC9863A, Helio A22)
+# run 32-bit Android userspace (armeabi-v7a) on 64-bit or 32-bit kernels.
+# Building both ABIs ensures carnot-memd runs on virtually every real budget phone.
+
 NDK_ROOT ?= $(HOME)/Library/Android/sdk/ndk/28.2.13676358
-HOST_TAG ?= darwin-x86_64
-CC       := $(NDK_ROOT)/toolchains/llvm/prebuilt/$(HOST_TAG)/bin/aarch64-linux-android35-clang
+UNAME_S  := $(shell uname -s)
+ifeq ($(UNAME_S),Linux)
+  HOST_TAG ?= linux-x86_64
+else
+  HOST_TAG ?= darwin-x86_64
+endif
 
-CFLAGS   := -std=c11 -Os -flto -Wall -Wextra -Werror \
-            -ffunction-sections -fdata-sections -fPIE
-LDFLAGS  := -flto -pie -Wl,--gc-sections -s
+TOOLCHAIN := $(NDK_ROOT)/toolchains/llvm/prebuilt/$(HOST_TAG)/bin
+# Target API 29 (Android 10+) for broad compatibility with real older budget phones
+CC_ARM64  := $(TOOLCHAIN)/aarch64-linux-android29-clang
+CC_ARM32  := $(TOOLCHAIN)/armv7a-linux-androideabi29-clang
 
-TARGET   := carnot-memd
+CFLAGS    := -std=c11 -Os -flto -Wall -Wextra -Werror \
+             -ffunction-sections -fdata-sections -fPIE
+LDFLAGS   := -flto -pie -Wl,--gc-sections -s
 
-all: $(TARGET)
+OUT_DIR   := build
+BIN_ARM64 := $(OUT_DIR)/arm64-v8a/carnot-memd
+BIN_ARM32 := $(OUT_DIR)/armeabi-v7a/carnot-memd
 
-$(TARGET): carnot_memd.c
-	$(CC) $(CFLAGS) $< -o $@ $(LDFLAGS)
+all: carnot-memd $(BIN_ARM64) $(BIN_ARM32)
+
+# Convenience symlink/copy at root for local simulator scripts
+carnot-memd: $(BIN_ARM64)
+	cp $(BIN_ARM64) $@
+
+$(BIN_ARM64): carnot_memd.c
+	@mkdir -p $(dir $@)
+	$(CC_ARM64) $(CFLAGS) $< -o $@ $(LDFLAGS)
+	@ls -lh $@
+
+$(BIN_ARM32): carnot_memd.c
+	@mkdir -p $(dir $@)
+	$(CC_ARM32) $(CFLAGS) -march=armv7-a -mthumb $< -o $@ $(LDFLAGS)
 	@ls -lh $@
 
 clean:
-	rm -f $(TARGET)
+	rm -rf $(OUT_DIR) carnot-memd
 
 .PHONY: all clean

@@ -1,8 +1,10 @@
 .avd/
+dist/
 kernel/src/
 kernel/out/
 shell/*/build/
 shell/*.keystore
+daemons/carnot-memd/build/
 daemons/carnot-memd/carnot-memd
 bench/mem_balloon
 *.pyc

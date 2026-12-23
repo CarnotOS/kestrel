@@ -23,7 +23,7 @@ Before optimizing, we dissected every megabyte of Stock Android 15 (`userdebug`,
 
 ## 2. Explicit Memory Budget
 
-| Subsystem | Stock Android 15 | CarnotOS 0.1 Kestrel (Live Today) | CarnotOS 0.3 Peregrine (Full AOSP+Kernel Target) |
+| Subsystem | Stock Android 15 | Kestrel Stage 1-2 (Live Today) | Kestrel v1.0 Target (Flashable GSI + Kernel) |
 |---|---:|---:|---:|
 | Kernel + Slab + Page Tables | `~200 MB` | `~150 MB` | **`< 100 MB`** |
 | `system_server` | `122–160 MB` | `140–155 MB` | **`< 85 MB`** |

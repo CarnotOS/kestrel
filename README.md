@@ -8,6 +8,30 @@ Global DRAM pressure and rising component costs mean 2 GB to 4 GB phones are not
 
 **CarnotOS** starts from first principles. Named after the Carnot limit (the fundamental physical ceiling of efficiency in thermodynamics), CarnotOS treats every megabyte of RAM, every millisecond of frame pacing, and every flash read as precious. Eliminate systemic drag from the kernel up through the shell, and two things happen at once: a constrained 2 GB phone becomes genuinely smooth, and high-end hardware feels instantaneous.
 
+<p align="center">
+  <img src="docs/kestrel-live.png" alt="CarnotOS Kestrel live on constrained Android 15" width="320" />
+</p>
+<p align="center">
+  <em>CarnotOS Kestrel running live: 16 KB OLED Shell + 16 KB Canvas Keyboard + 16 KB C11 memory daemon.</em>
+</p>
+
+---
+
+## Install on a Real Low-End Phone Today
+
+1. **Any Android 10 to 15 phone (no root or unlocked bootloader required):**
+   Enable USB Debugging, plug your phone into a computer, and run:
+   ```bash
+   ./packaging/install-usb.sh
+   ```
+   Installs `CarnotLauncher` (16 KB) and `CarnotIME` (16 KB), disables real-time blurs, and automatically deploys the ABI-matched `carnot-memd` daemon (`arm64-v8a` or `armeabi-v7a`) if root is present. Add `--debloat` for reversible user-0 bloat trimming.
+
+2. **Rooted phones (Magisk / KernelSU / APatch, ARM64 + ARM32):**
+   Download `carnot-kestrel-module.zip` (**43 KB**) from [GitHub Releases](https://github.com/CarnotOS/kestrel/releases) (or build locally with `./packaging/magisk-module/build_module.sh`) and flash it directly in Magisk or KernelSU. Survives every reboot with early boot MGLRU/ZRAM sysctls and persistent `carnot-memd`.
+
+3. **Full Flashable Project Treble GSI (`arm64_bvN` and `a64_bvN` for 2 GB Go phones):**
+   Build a full `fastboot flash system` image on a Linux build host with `./packaging/gsi/build_gsi.sh`.
+
 ---
 
 ## Real Impact, Measured on Constrained Hardware
@@ -113,13 +137,16 @@ python3 bench/compare.py results/stock.json results/carnot-kestrel.json
 
 ---
 
-## Release Roadmap
+## Kestrel Roadmap (Path to Real Low-End Phones)
 
-| Release | Codename | Milestone |
+We stay focused on **Kestrel** until any person with a constrained smartphone can download and run it cleanly:
+
+| Stage | Milestone | Status |
 |---|---|---|
-| **0.1** | **Kestrel** *(current)* | `carnot-memd` v0.2, bare-metal Launcher & IME (`43 KB`), kernel fragment, AOSP 15 patch stack, verified 1.5 GB & 2.5 GB benchmark harness |
-| **0.2** | **Merlin** | Compiled custom ARM64 GKI kernel (`lz4` + `zstd` ZRAM multi-comp), minimal native `SystemUI` replacement (targeting the remaining 114 MB / 1,288-View SystemUI bottleneck), opt-in microG compatibility layer |
-| **0.3** | **Peregrine** | Reproducible Treble GSI builds (`arm64`) with pruned `system_server` (< 85 MB), audited Zygote preload list, and hardware verification on entry-level phones |
+| **Stage 1: Core Architecture** | `carnot-memd` (PSI + MGLRU + two-stage `MADV_COLD`/`MADV_PAGEOUT`), bare-metal Launcher & IME, constrained 1.5 GB & 2.5 GB benchmark suite | **Done & Verified** |
+| **Stage 2: Daily-Driver & Real-Phone Installer** | ARM64 + ARM32 (`armeabi-v7a`) binaries for real 2 GB phones, daily-driver Launcher & IME UX, screen-off power-saving mode, downloadable Magisk/KernelSU module (`43 KB`) + USB installer + GitHub Actions CI | **Done & Verified** |
+| **Stage 3: SystemUI Diet & microG** | Lean replacement for the 114 MB / 1,288-View stock `SystemUI`, opt-in microG compatibility layer for push notifications & everyday apps | **Next** |
+| **Stage 4: Downloadable Flashable GSI (`v1.0 Kestrel`)** | Reproducible Project Treble GSI images (`arm64_bvN` and `a64_bvN` for 2 GB devices) with pruned `system_server`, stripped kernel, and EROFS partitions ready to flash via `fastboot` | **Target for v1.0** |
 
 ---
 

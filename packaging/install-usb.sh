@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# CarnotOS Kestrel — Real-Phone USB Installer (Works on BOTH non-root & rooted Android 10-15 phones!)
+#
+# Non-root mode (works on locked-bootloader budget phones):
+#   - Installs CarnotLauncher (19 KB) & CarnotIME (14 KB)
+#   - Activates Carnot Keyboard & sets default Home Launcher
+#   - Disables real-time compositor blurs & trims sluggish animations
+#   - Optionally trims safe non-essential preinstalled bloat (--debloat)
+#
+# Root mode (auto-detected via `adb root` or `su`):
+#   - Also pushes ABI-matched carnot-memd (arm64-v8a or armeabi-v7a)
+#   - Applies kernel MGLRU + ZRAM + PSI + two-stage MADV_COLD/PAGEOUT engine
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+ADB="${ADB:-$(command -v adb || echo "$HOME/Library/Android/sdk/platform-tools/adb")}"
+DEBLOAT=0
+SERIAL_ARGS=()
+
+for arg in "$@"; do
+    case "$arg" in
+        --debloat) DEBLOAT=1 ;;
+        --serial=*) SERIAL_ARGS=(-s "${arg#--serial=}") ;;
+    esac
+done
+
+adb_run() { "${ADB}" "${SERIAL_ARGS[@]}" "$@"; }
+
+echo "[carnot-usb] Waiting for connected Android phone over USB ADB..."
+adb_run wait-for-device
+
+MODEL="$(adb_run shell getprop ro.product.model | tr -d '\r')"
+ABI="$(adb_run shell getprop ro.product.cpu.abi | tr -d '\r')"
+SDK="$(adb_run shell getprop ro.build.version.sdk | tr -d '\r')"
+RAM_KB="$(adb_run shell "awk '/MemTotal/{print \$2}' /proc/meminfo" | tr -d '\r')"
+RAM_MB="$((RAM_KB / 1024))"
+
+echo "[carnot-usb] Detected: ${MODEL} | Android API ${SDK} | ABI=${ABI} | RAM=${RAM_MB} MB"
+
+# 1. Install bare-metal Launcher & Keyboard (works on ANY Android phone, root not required!)
+echo "[carnot-usb] Installing Carnot Launcher & Carnot Keyboard..."
+adb_run install -r "${REPO_DIR}/shell/carnot-launcher/build/carnot-launcher.apk"
+adb_run install -r "${REPO_DIR}/shell/carnot-ime/build/carnot-ime.apk"
+
+echo "[carnot-usb] Activating Carnot Keyboard & compositor optimizations..."
+adb_run shell "ime enable org.carnot.ime/.CarnotImeService" || true
+adb_run shell "ime set org.carnot.ime/.CarnotImeService" || true
+adb_run shell "cmd package set-home-activity org.carnot.launcher/.CarnotLauncherActivity" || true
+adb_run shell "
+    settings put global disable_window_blurs 1
+    settings put global window_animation_scale 0.25
+    settings put global transition_animation_scale 0.25
+    settings put global animator_duration_scale 0.25
+    settings put global cached_apps_freezer enabled
+" || true
+
+# 2. Optional safe user-0 debloat (reversible via `pm enable`, never touches core apps or GMS unless requested)
+if [ "${DEBLOAT}" = "1" ]; then
+    echo "[carnot-usb] Applying reversible user-0 bloat trim..."
+    SAFE_BLOAT=(
+        "com.google.android.apps.wellbeing"
+        "com.google.android.feedback"
+        "com.google.android.marvin.talkback"
+        "com.android.dreams.basic"
+        "com.android.dreams.phototable"
+        "com.android.wallpaper.livepicker"
+        "com.google.android.googlequicksearchbox"
+        "com.google.android.tts"
+    )
+    for pkg in "${SAFE_BLOAT[@]}"; do
+        adb_run shell "pm disable-user --user 0 ${pkg} >/dev/null 2>&1 || true"
+    done
+fi
+
+# 3. Check for root access to deploy native carnot-memd daemon
+HAS_ROOT=0
+if adb_run shell "id -u" 2>/dev/null | tr -d '\r' | grep -qx "0"; then
+    HAS_ROOT=1
+elif adb_run shell "su -c id -u" 2>/dev/null | tr -d '\r' | grep -qx "0"; then
+    HAS_ROOT=2
+fi
+
+if [ "${HAS_ROOT}" != "0" ]; then
+    BIN_PATH=""
+    case "${ABI}" in
+        arm64*)   BIN_PATH="${REPO_DIR}/daemons/carnot-memd/build/arm64-v8a/carnot-memd" ;;
+        armeabi*) BIN_PATH="${REPO_DIR}/daemons/carnot-memd/build/armeabi-v7a/carnot-memd" ;;
+    esac
+    if [ -n "${BIN_PATH}" ] && [ -f "${BIN_PATH}" ]; then
+        echo "[carnot-usb] Root detected! Deploying carnot-memd (${ABI})..."
+        adb_run push "${BIN_PATH}" /data/local/tmp/carnot-memd
+        if [ "${HAS_ROOT}" = "1" ]; then
+            adb_run shell "chmod 755 /data/local/tmp/carnot-memd; pkill -x carnot-memd 2>/dev/null || true; nohup /data/local/tmp/carnot-memd --grace 5 </dev/null >/data/local/tmp/carnot_memd.log 2>&1 &"
+        else
+            adb_run shell "su -c 'chmod 755 /data/local/tmp/carnot-memd; pkill -x carnot-memd 2>/dev/null || true; nohup /data/local/tmp/carnot-memd --grace 5 </dev/null >/data/local/tmp/carnot_memd.log 2>&1 &'"
+        fi
+        sleep 2
+        adb_run shell "cat /data/local/tmp/carnot_memd_status.txt 2>/dev/null || true"
+    fi
+else
+    echo "[carnot-usb] Non-root phone detected: Launcher, Keyboard, and compositor trims active."
+    echo "             For persistent kernel-level carnot-memd, flash dist/carnot-kestrel-module.zip in Magisk/KernelSU."
+fi
+
+adb_run shell "am start -n org.carnot.launcher/.CarnotLauncherActivity >/dev/null 2>&1 || true"
+echo "[carnot-usb] CarnotOS Kestrel installed on ${MODEL}!"

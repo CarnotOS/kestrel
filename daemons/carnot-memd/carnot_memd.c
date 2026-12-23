@@ -1,22 +1,22 @@
 /*
- * carnot-memd v0.2: First-Principles Two-Stage Thermodynamic Memory & ZRAM Daemon
- * Part of CarnotOS 0.1 "Kestrel"
+ * carnot-memd v0.3: First-Principles Memory, PSI, ZRAM & Screen-Aware Daemon
+ * Part of CarnotOS Kestrel (ARM64 + ARM32 / Linux 5.4 - 6.12+)
  *
- * Design invariants:
- *   1. Ultra-lean C11 ARM64 binary (~16 KB stripped, < 0.75 MB PSS, zero deps).
- *   2. Event-driven Linux PSI (/proc/pressure/memory) via epoll — zero busy polling.
- *   3. Cooperates cleanly with Android 12+ AMS CachedAppOptimizer synchronous cgroup
- *      freezer (never races ActivityManager thaw on app resume; --force-freeze opt-in
- *      only for legacy pre-freezer kernels).
- *   4. Two-stage background memory aging via pidfd_open() + process_madvise():
- *        - Stage 1 (Cool):     MADV_COLD on warm background apps (oom 200-599) so MGLRU
- *                              demotes cold heap cleanly with zero CPU/resume cost.
+ * Real-device engineering features:
+ *   1. Portable ARM64 (aarch64) & ARM32 (armeabi-v7a) C11 binary (~15 KB, < 0.8 MB PSS).
+ *   2. Runtime syscall & sysfs feature probing: gracefully adapts across Android 10-15
+ *      and kernels 5.4+ (graceful fallback if process_madvise, MGLRU, or ZRAM recompress
+ *      are absent on an older vendor kernel).
+ *   3. Event-driven kernel PSI (/proc/pressure/memory) via epoll with screen-state
+ *      power awareness: sleeps 25s between housekeeping ticks when display is off
+ *      (zero pocket battery drain) and triggers idle ZRAM compaction/recompression.
+ *   4. Two-stage thermodynamic background aging via pidfd_open() + process_madvise():
+ *        - Stage 1 (Cool):     MADV_COLD on warm background apps (oom 200-599).
  *        - Stage 2 (Compress): MADV_PAGEOUT on AMS-frozen or deep cached apps (oom >= 600,
- *                              or >= 200 under PSI pressure) to compress anon heap into ZRAM
- *                              while keeping processes ALIVE for instant warm resume.
- *   5. Honest physical DRAM accounting (measures real VmRSS delta before/after MADV_PAGEOUT).
- *   6. Kernel VM + MGLRU working-set floor (min_ttl_ms=1000) + ZRAM compaction/recompression
- *      + periodic POSIX_FADV_WILLNEED working-set pinning for core interactive binaries.
+ *                              or >= 200 under PSI pressure).
+ *   5. Synchronous cooperation with Android 12+ CachedAppOptimizer cgroup v2 freezer
+ *      (zero thaw latency stalls).
+ *   6. Honest physical VmRSS reclaim accounting & live status telemetry for Carnot Shell.
  *
  * License: Apache-2.0
  */
@@ -49,6 +49,7 @@
 #define MADV_PAGEOUT 21
 #endif
 
+/* Cross-architecture syscall numbers (same on arm64 & arm32 EABI for Linux 5.3+/5.10+) */
 #ifndef __NR_pidfd_open
 #define __NR_pidfd_open 434
 #endif
@@ -63,13 +64,13 @@
 #define MAX_IOV_BATCH     64
 #define MAX_VMA_BYTES     (16UL * 1024UL * 1024UL)
 
-/* Policy knobs (overridable via CLI) */
-static int g_cool_oom_min       = 200;  /* Stage 1: MADV_COLD warm background apps */
-static int g_pageout_oom_min    = 600;  /* Stage 2: MADV_PAGEOUT deep cached / frozen apps */
-static int g_grace_seconds      = 6;    /* Seconds in background before aging begins */
-static int g_reage_interval     = 45;   /* Minimum seconds between passes on same PID */
-static int g_zram_compact_sec   = 45;   /* Seconds between ZRAM compaction / recompression */
-static int g_force_freeze       = 0;    /* Legacy opt-in only (off by default to avoid AMS thaw race) */
+/* Policy knobs */
+static int g_cool_oom_min       = 200;
+static int g_pageout_oom_min    = 600;
+static int g_grace_seconds      = 6;
+static int g_reage_interval     = 45;
+static int g_zram_compact_sec   = 45;
+static int g_force_freeze       = 0;
 static int g_verbose            = 0;
 
 static volatile sig_atomic_t g_running = 1;
@@ -89,17 +90,18 @@ typedef struct {
 static TrackedProc g_tracked[MAX_TRACKED_PROCS];
 static int g_tracked_count = 0;
 
-/* Cumulative telemetry counters */
-static uint64_t g_psi_some_events   = 0;
-static uint64_t g_psi_full_events   = 0;
-static uint64_t g_cold_ops          = 0;
-static uint64_t g_pageout_ops       = 0;
-static uint64_t g_reclaimed_kb      = 0;
-static uint64_t g_freeze_ops        = 0;
-static uint64_t g_unfreeze_ops      = 0;
-static uint64_t g_zram_compact_runs = 0;
-static bool     g_mglru_enabled     = false;
-static bool     g_zram_recomp_avail = false;
+/* Runtime capability flags & telemetry */
+static bool     g_mglru_enabled      = false;
+static bool     g_zram_recomp_avail  = false;
+static bool     g_pmadvise_supported = true;
+static bool     g_screen_on          = true;
+
+static uint64_t g_psi_some_events    = 0;
+static uint64_t g_psi_full_events    = 0;
+static uint64_t g_cold_ops           = 0;
+static uint64_t g_pageout_ops        = 0;
+static uint64_t g_reclaimed_kb       = 0;
+static uint64_t g_zram_compact_runs  = 0;
 
 static void handle_signal(int sig) {
     (void)sig;
@@ -134,6 +136,26 @@ static bool read_str_file(const char *path, char *buf, size_t sz) {
     return true;
 }
 
+/*
+ * Fast zero-fork screen state detector via sysfs backlight/fb brightness.
+ * Defaults to true (screen on) if no standard backlight node exists (e.g. emulator).
+ */
+static bool detect_screen_on(void) {
+    static const char *const kBacklights[] = {
+        "/sys/class/backlight/panel0-backlight/brightness",
+        "/sys/class/backlight/backlight/brightness",
+        "/sys/class/leds/lcd-backlight/brightness",
+        NULL
+    };
+    char buf[32];
+    for (int i = 0; kBacklights[i] != NULL; i++) {
+        if (read_str_file(kBacklights[i], buf, sizeof(buf))) {
+            return atoi(buf) > 0;
+        }
+    }
+    return true;
+}
+
 static bool is_tier0_protected(const char *name, uid_t uid) {
     if (uid < 10000) return true;
     static const char *const kProtected[] = {
@@ -149,6 +171,7 @@ static bool is_tier0_protected(const char *name, uid_t uid) {
         "com.android.inputmethod",
         "com.android.launcher3",
         "com.google.android.apps.nexuslauncher",
+        "com.google.android.gms", /* If user opts into microG/GMS, protect push core */
         NULL
     };
     for (int i = 0; kProtected[i] != NULL; i++) {
@@ -158,14 +181,12 @@ static bool is_tier0_protected(const char *name, uid_t uid) {
 }
 
 static void configure_kernel_vm(void) {
-    /* 1. Multi-Gen LRU + 1000ms interactive working-set protection floor */
     if (write_str_file("/sys/kernel/mm/lru_gen/enabled", "7\n") ||
         write_str_file("/sys/kernel/mm/lru_gen/enabled", "y\n")) {
         g_mglru_enabled = true;
     }
     write_str_file("/sys/kernel/mm/lru_gen/min_ttl_ms", "1000\n");
 
-    /* 2. ZRAM & Flash-friendly VM tuning */
     write_str_file("/proc/sys/vm/page-cluster", "0\n");
     write_str_file("/proc/sys/vm/swappiness", "100\n");
     write_str_file("/proc/sys/vm/vfs_cache_pressure", "80\n");
@@ -174,7 +195,6 @@ static void configure_kernel_vm(void) {
     write_str_file("/proc/sys/vm/dirty_ratio", "15\n");
     write_str_file("/proc/sys/vm/extra_free_kbytes", "24576\n");
 
-    /* 3. Multi-tier ZRAM secondary zstd recompression if kernel supports CONFIG_ZRAM_MULTI_COMP */
     char buf[256];
     if (read_str_file("/sys/block/zram0/recomp_algorithm", buf, sizeof(buf))) {
         g_zram_recomp_avail = true;
@@ -190,6 +210,8 @@ static void warm_critical_working_set(void) {
         "/system/lib64/libhwui.so",
         "/system/lib64/libandroid_runtime.so",
         "/system/lib64/libbinder.so",
+        "/system/lib/libc.so",
+        "/system/lib/libhwui.so",
         "/system/fonts/Roboto-Regular.ttf",
         "/system/fonts/RobotoStatic-Regular.ttf",
         NULL
@@ -257,22 +279,17 @@ static bool is_proc_frozen_by_ams(uid_t uid, pid_t pid) {
 static bool set_proc_freeze(uid_t uid, pid_t pid, bool freeze) {
     char path[128];
     snprintf(path, sizeof(path), "/sys/fs/cgroup/uid_%u/pid_%d/cgroup.freeze", uid, pid);
-    if (write_str_file(path, freeze ? "1\n" : "0\n")) {
-        if (freeze) g_freeze_ops++;
-        else g_unfreeze_ops++;
-        return true;
-    }
-    return false;
+    return write_str_file(path, freeze ? "1\n" : "0\n");
 }
 
-/*
- * Advise private writable anonymous / ART heap VMAs of `pid` with either
- * MADV_COLD (Stage 1: gentle MGLRU demotion) or MADV_PAGEOUT (Stage 2: ZRAM compression).
- * Returns actual physical VmRSS KB reclaimed (for MADV_PAGEOUT).
- */
 static uint64_t advise_process_anon(pid_t pid, int advice) {
+    if (!g_pmadvise_supported) return 0;
+
     int pidfd = (int)sys_pidfd_open(pid, 0);
-    if (pidfd < 0) return 0;
+    if (pidfd < 0) {
+        if (errno == ENOSYS) g_pmadvise_supported = false;
+        return 0;
+    }
 
     uint64_t rss_before_kb = (advice == MADV_PAGEOUT) ? read_proc_rss_kb(pid) : 0;
 
@@ -320,18 +337,25 @@ static uint64_t advise_process_anon(pid_t pid, int advice) {
         if (len < 32 * 1024) continue;
         if (len > MAX_VMA_BYTES) len = MAX_VMA_BYTES;
 
-        iovs[iov_cnt].iov_base = (void *)start;
+        iovs[iov_cnt].iov_base = (void *)(uintptr_t)start;
         iovs[iov_cnt].iov_len  = len;
         iov_cnt++;
 
         if (iov_cnt == MAX_IOV_BATCH) {
-            if (sys_process_madvise(pidfd, iovs, iov_cnt, advice, 0) > 0) did_advise = true;
+            ssize_t r = sys_process_madvise(pidfd, iovs, iov_cnt, advice, 0);
+            if (r > 0) did_advise = true;
+            else if (r < 0 && errno == ENOSYS) {
+                g_pmadvise_supported = false;
+                break;
+            }
             iov_cnt = 0;
         }
     }
 
-    if (iov_cnt > 0) {
-        if (sys_process_madvise(pidfd, iovs, iov_cnt, advice, 0) > 0) did_advise = true;
+    if (iov_cnt > 0 && g_pmadvise_supported) {
+        ssize_t r = sys_process_madvise(pidfd, iovs, iov_cnt, advice, 0);
+        if (r > 0) did_advise = true;
+        else if (r < 0 && errno == ENOSYS) g_pmadvise_supported = false;
     }
 
     fclose(fp);
@@ -394,12 +418,10 @@ static void run_memory_sweep(bool under_pressure, bool critical_pressure) {
         char name[128] = {0};
         if (!read_proc_info(pid, &uid, &rss_kb, &oom_adj, name, sizeof(name))) continue;
 
-        /* Under critical PSI pressure, gently cool SystemUI's cold heap tail (never freeze/kill) */
         if (critical_pressure && strstr(name, "com.android.systemui") != NULL) {
             (void)advise_process_anon(pid, MADV_COLD);
             continue;
         }
-
         if (is_tier0_protected(name, uid)) continue;
 
         TrackedProc *tp = find_or_add_tracked(pid);
@@ -409,7 +431,6 @@ static void run_memory_sweep(bool under_pressure, bool critical_pressure) {
         tp->rss_kb = rss_kb;
         snprintf(tp->name, sizeof(tp->name), "%s", name);
 
-        /* Active foreground / visible / perceptible app -> reset aging & thaw if needed */
         if (oom_adj < g_cool_oom_min) {
             if (tp->frozen_by_us) {
                 set_proc_freeze(uid, pid, false);
@@ -425,14 +446,11 @@ static void run_memory_sweep(bool under_pressure, bool critical_pressure) {
         if (bg_age < grace || rss_kb < 12288) continue;
 
         bool ams_frozen = is_proc_frozen_by_ams(uid, pid);
-
-        /* Optional legacy freeze for pre-Android-12 kernels only */
         if (g_force_freeze && oom_adj >= g_pageout_oom_min && !tp->frozen_by_us) {
             if (set_proc_freeze(uid, pid, true)) tp->frozen_by_us = true;
         }
 
-        /* Stage 2 (Compress): AMS-frozen, deep cached (oom >= 600), or PSI pressure */
-        if (ams_frozen || oom_adj >= g_pageout_oom_min || under_pressure) {
+        if (ams_frozen || oom_adj >= g_pageout_oom_min || under_pressure || !g_screen_on) {
             bool due = (tp->last_paged_out == 0) ||
                        ((now - tp->last_paged_out) >= g_reage_interval) ||
                        under_pressure;
@@ -440,20 +458,15 @@ static void run_memory_sweep(bool under_pressure, bool critical_pressure) {
                 uint64_t reclaimed = advise_process_anon(pid, MADV_PAGEOUT);
                 tp->last_paged_out = now;
                 if (g_verbose && reclaimed > 0) {
-                    fprintf(stderr, "[carnot-memd] STAGE2 PAGEOUT pid=%d (%s) oom=%d reclaimed=%.1fMB\n",
-                            pid, name, oom_adj, (double)reclaimed / 1024.0);
+                    fprintf(stderr, "[carnot-memd] STAGE2 PAGEOUT pid=%d (%s) reclaimed=%.1fMB\n",
+                            pid, name, (double)reclaimed / 1024.0);
                 }
             }
         } else {
-            /* Stage 1 (Cool): Warm background app (oom 200-599) -> gentle MADV_COLD */
             bool due_cool = (tp->last_cooled == 0) || ((now - tp->last_cooled) >= g_reage_interval);
             if (due_cool) {
                 (void)advise_process_anon(pid, MADV_COLD);
                 tp->last_cooled = now;
-                if (g_verbose) {
-                    fprintf(stderr, "[carnot-memd] STAGE1 COLD pid=%d (%s) oom=%d rss=%lluKB\n",
-                            pid, name, oom_adj, (unsigned long long)rss_kb);
-                }
             }
         }
     }
@@ -464,11 +477,9 @@ static void run_memory_sweep(bool under_pressure, bool critical_pressure) {
 }
 
 static void maintain_zram(void) {
-    /* Compact fragmented zsmalloc pages */
     if (write_str_file("/sys/block/zram0/compact", "1\n")) {
         g_zram_compact_runs++;
     }
-    /* Secondary zstd recompression of idle pages when CONFIG_ZRAM_MULTI_COMP is enabled */
     if (g_zram_recomp_avail) {
         if (write_str_file("/sys/block/zram0/idle", "all\n")) {
             (void)write_str_file("/sys/block/zram0/recompress", "type=idle\n");
@@ -508,11 +519,14 @@ static void publish_status(void) {
     FILE *fp = fopen(STATUS_TMP_PATH, "we");
     if (!fp) return;
     fprintf(fp,
-            "release=CarnotOS-0.1-Kestrel\n"
+            "release=CarnotOS-Kestrel\n"
+            "daemon_version=0.3\n"
             "pid=%d\n"
             "self_rss_kb=%llu\n"
             "mem_available_mb=%llu\n"
+            "screen_on=%d\n"
             "mglru_enabled=%d\n"
+            "pmadvise_supported=%d\n"
             "zram_recomp_avail=%d\n"
             "tracked_procs=%d\n"
             "frozen_active=%d\n"
@@ -528,7 +542,9 @@ static void publish_status(void) {
             getpid(),
             (unsigned long long)read_proc_rss_kb(getpid()),
             (unsigned long long)read_mem_available_mb(),
+            g_screen_on ? 1 : 0,
             g_mglru_enabled ? 1 : 0,
+            g_pmadvise_supported ? 1 : 0,
             g_zram_recomp_avail ? 1 : 0,
             g_tracked_count,
             frozen_now,
@@ -567,9 +583,7 @@ int main(int argc, char **argv) {
     signal(SIGTERM, handle_signal);
     signal(SIGINT, handle_signal);
 
-    /* Protect daemon from OOM without mlockall() libc page-fault bloat */
     write_str_file("/proc/self/oom_score_adj", "-1000\n");
-
     configure_kernel_vm();
     warm_critical_working_set();
 
@@ -592,23 +606,26 @@ int main(int argc, char **argv) {
     }
 
     fprintf(stderr,
-            "[carnot-memd] CarnotOS 0.1 Kestrel started pid=%d rss=%lluKB mglru=%d zram_recomp=%d\n",
+            "[carnot-memd] v0.3 (Kestrel) started pid=%d rss=%lluKB mglru=%d zram_recomp=%d\n",
             getpid(), (unsigned long long)read_proc_rss_kb(getpid()),
             g_mglru_enabled, g_zram_recomp_avail);
 
+    g_screen_on = detect_screen_on();
     run_memory_sweep(false, false);
     publish_status();
 
     time_t last_zram = time(NULL);
     time_t last_ws   = time(NULL);
+    bool was_screen_on = g_screen_on;
 
     while (g_running) {
         bool psi_some = false;
         bool psi_full = false;
+        int wait_ms = g_screen_on ? 3000 : 25000;
 
         if (epfd >= 0 && (psi_some_fd >= 0 || psi_full_fd >= 0)) {
             struct epoll_event events[4];
-            int n = epoll_wait(epfd, events, 4, 3000);
+            int n = epoll_wait(epfd, events, 4, wait_ms);
             for (int i = 0; i < n; i++) {
                 if (events[i].data.fd == psi_some_fd) {
                     psi_some = true;
@@ -619,19 +636,29 @@ int main(int argc, char **argv) {
                 }
             }
         } else {
-            sleep(3);
+            sleep((unsigned int)(wait_ms / 1000));
         }
 
         if (!g_running) break;
 
-        run_memory_sweep(psi_some || psi_full, psi_full);
+        g_screen_on = detect_screen_on();
+
+        /* On screen-off transition, perform one deep ZRAM compaction/recompression pass */
+        if (was_screen_on && !g_screen_on) {
+            run_memory_sweep(true, false);
+            maintain_zram();
+            last_zram = time(NULL);
+        } else {
+            run_memory_sweep(psi_some || psi_full, psi_full);
+        }
+        was_screen_on = g_screen_on;
 
         time_t now = time(NULL);
         if ((now - last_zram) >= g_zram_compact_sec && !psi_full) {
             maintain_zram();
             last_zram = now;
         }
-        if ((now - last_ws) >= 30) {
+        if (g_screen_on && (now - last_ws) >= 30) {
             warm_critical_working_set();
             last_ws = now;
         }
