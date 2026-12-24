@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- CarnotOS Kestrel - Framework Geometry, Animation & Theme Defaults (Android 15 RRO) -->
+<!-- Every resource key and type is verified against platforms/android-35/android.jar. -->
+<resources>
+    <!-- Precision Instrument geometry: crisp corner radii for system dialogs, sheets & controls -->
+    <dimen name="config_dialogCornerRadius">14dp</dimen>
+    <dimen name="config_bottomDialogCornerRadius">18dp</dimen>
+    <dimen name="config_buttonCornerRadius">10dp</dimen>
+    <dimen name="config_progressBarCornerRadius">6dp</dimen>
+
+    <!-- Disable wallpaper zoom scaling to eliminate extra GPU/HWC composition passes -->
+    <item name="config_wallpaperMaxScale" format="float" type="dimen">1.00</item>
+
+    <!-- Crisp 110-160 ms ease-out animation budgets (fast without jarring 0.0x cuts) -->
+    <integer name="config_shortAnimTime">120</integer>
+    <integer name="config_mediumAnimTime">160</integer>
+    <integer name="config_activityShortDur">110</integer>
+    <integer name="config_activityDefaultDur">150</integer>
+
+    <!-- Default to Obsidian Dark mode (MODE_NIGHT_YES = 2) -->
+    <integer name="config_defaultNightMode">2</integer>
+</resources>

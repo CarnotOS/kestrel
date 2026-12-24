@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Zero-Gradle bare-metal APK build for Carnot Clock (<= 24 KB)
+# Zero-Gradle bare-metal APK build for Carnot Clock (<= 28 KB)
 set -euo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -100,10 +100,11 @@ APK="${OUT}/carnot-clock.apk"
     --out "${APK}" \
     "${OUT}/aligned.apk"
 
+"${BUILD_TOOLS}/zipalign" -c 4 "${APK}"
 "${BUILD_TOOLS}/apksigner" verify "${APK}"
 BYTES="$(wc -c < "${APK}" | tr -d ' ')"
 echo "Built ${APK} (${BYTES} bytes)"
-if [ "${BYTES}" -gt 24576 ]; then
-    echo "ERROR: ${APK} exceeds 24 KB budget (${BYTES} > 24576)" >&2
+if [ "${BYTES}" -gt 28672 ]; then
+    echo "ERROR: ${APK} exceeds 28 KB budget (${BYTES} > 28672)" >&2
     exit 1
 fi

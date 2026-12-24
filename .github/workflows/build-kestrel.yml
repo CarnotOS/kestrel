@@ -45,7 +45,7 @@ jobs:
           make -C kernel/sched_ext CLANG="${CLANG_BIN}" SCX_API=612 syntax-check
           make -C kernel/sched_ext CLANG="${CLANG_BIN}" SCX_API=613 syntax-check
 
-      - name: Build all 7 bare-metal CarnotOS Kestrel APKs
+      - name: Build all 11 bare-metal CarnotOS Kestrel APKs & CarnotFrameworkOverlay RRO
         run: |
           NDK_PATH="$(ls -d ${ANDROID_HOME}/ndk/28.* | head -n 1)"
           ./shell/carnot-launcher/build.sh
@@ -55,6 +55,11 @@ jobs:
           ./apps/carnot-files/build.sh
           ./apps/carnot-clock/build.sh
           ./apps/carnot-calc/build.sh
+          ./apps/carnot-settings/build.sh
+          ./apps/carnot-gallery/build.sh
+          ./apps/carnot-messages/build.sh
+          ./apps/carnot-phone/build.sh
+          ./packaging/gsi/vendor_carnot/overlay/CarnotFrameworkOverlay/build.sh
 
       - name: Package flashable Magisk / KernelSU module ZIP
         run: |
@@ -79,6 +84,11 @@ jobs:
             apps/carnot-files/build/carnot-files.apk
             apps/carnot-clock/build/carnot-clock.apk
             apps/carnot-calc/build/carnot-calc.apk
+            apps/carnot-settings/build/carnot-settings.apk
+            apps/carnot-gallery/build/carnot-gallery.apk
+            apps/carnot-messages/build/carnot-messages.apk
+            apps/carnot-phone/build/carnot-phone.apk
+            packaging/gsi/vendor_carnot/overlay/CarnotFrameworkOverlay/build/CarnotFrameworkOverlay.apk
             daemons/carnot-memd/build/arm64-v8a/carnot-memd
             daemons/carnot-memd/build/armeabi-v7a/carnot-memd
 
@@ -96,3 +106,8 @@ jobs:
             apps/carnot-files/build/carnot-files.apk
             apps/carnot-clock/build/carnot-clock.apk
             apps/carnot-calc/build/carnot-calc.apk
+            apps/carnot-settings/build/carnot-settings.apk
+            apps/carnot-gallery/build/carnot-gallery.apk
+            apps/carnot-messages/build/carnot-messages.apk
+            apps/carnot-phone/build/carnot-phone.apk
+            packaging/gsi/vendor_carnot/overlay/CarnotFrameworkOverlay/build/CarnotFrameworkOverlay.apk

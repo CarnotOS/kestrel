@@ -17,6 +17,9 @@ endif
 # Inherit full CarnotOS Kestrel Stage 3 low-RAM, Scudo, ART CMC, CompatScale, and EROFS profile
 $(call inherit-product, vendor/carnot/carnot_lowram.mk)
 
+# Inherit extended Material-free Carnot app suite & static Framework RRO
+$(call inherit-product, vendor/carnot/carnot.mk)
+
 # Optional microG compatibility variant (CARNOT_VARIANT=microg)
 ifeq ($(CARNOT_VARIANT),microg)
 $(call inherit-product, vendor/carnot/microg/microg.mk)

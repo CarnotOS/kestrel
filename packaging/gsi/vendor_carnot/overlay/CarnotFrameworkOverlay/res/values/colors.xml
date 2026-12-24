@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- CarnotOS Kestrel - Obsidian Dark + Signal Coral Framework Palette (Android 15 RRO) -->
+<!-- Every resource key is verified against platforms/android-35/android.jar. -->
+<resources>
+    <!-- Calibrated Obsidian dark & Warm Paper light neutral surfaces -->
+    <color name="system_neutral1_1000">#FF06070A</color>
+    <color name="system_neutral1_900">#FF101418</color>
+    <color name="system_neutral1_800">#FF181C20</color>
+    <color name="system_neutral2_900">#FF14181E</color>
+    <color name="system_neutral1_50">#FFF7F3EC</color>
+    <color name="system_neutral1_10">#FFFFFFFF</color>
+
+    <!-- CarnotOS Signal Coral system accent ladder -->
+    <color name="system_accent1_100">#FFFFB596</color>
+    <color name="system_accent1_200">#FFFF8A5B</color>
+    <color name="system_accent1_300">#FFFF6B35</color>
+    <color name="system_accent1_400">#FFFF6226</color>
+    <color name="system_accent1_500">#FFFF5918</color>
+    <color name="system_accent1_600">#FFD94612</color>
+    <color name="accent_device_default_dark">#FFFF5918</color>
+    <color name="accent_device_default_light">#FFD94612</color>
+
+    <!-- Android 15 Material 3 system dialog, permission prompt, volume HUD & Settings tokens -->
+    <color name="system_primary_dark">#FFFF8A5B</color>
+    <color name="system_on_primary_dark">#FF1A0902</color>
+    <color name="system_primary_container_dark">#FF5C1E08</color>
+    <color name="system_on_primary_container_dark">#FFFFD6C4</color>
+    <color name="system_background_dark">#FF06070A</color>
+    <color name="system_surface_dark">#FF06070A</color>
+    <color name="system_surface_container_lowest_dark">#FF06070A</color>
+    <color name="system_surface_container_low_dark">#FF101418</color>
+    <color name="system_surface_container_dark">#FF14181E</color>
+    <color name="system_surface_container_high_dark">#FF181C20</color>
+    <color name="system_surface_container_highest_dark">#FF22272E</color>
+    <color name="system_outline_dark">#FF58606B</color>
+    <color name="system_outline_variant_dark">#FF2A3038</color>
+
+    <color name="system_primary_light">#FFD94612</color>
+    <color name="system_on_primary_light">#FFFFFFFF</color>
+    <color name="system_background_light">#FFF7F3EC</color>
+    <color name="system_surface_light">#FFF7F3EC</color>
+    <color name="system_surface_container_low_light">#FFF2EDE4</color>
+    <color name="system_surface_container_light">#FFECE6DC</color>
+    <color name="system_surface_container_high_light">#FFE4DDD2</color>
+</resources>

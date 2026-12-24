@@ -112,6 +112,10 @@ CARNOT_APPS=(
     "CarnotClock|apps/carnot-clock/build/carnot-clock.apk|apps/carnot-clock/build.sh"
     "CarnotCalc|apps/carnot-calc/build/carnot-calc.apk|apps/carnot-calc/build.sh"
     "CarnotSystemUI|apps/carnot-sysui/build/carnot-sysui.apk|apps/carnot-sysui/build.sh"
+    "CarnotSettings|apps/carnot-settings/build/carnot-settings.apk|apps/carnot-settings/build.sh"
+    "CarnotGallery|apps/carnot-gallery/build/carnot-gallery.apk|apps/carnot-gallery/build.sh"
+    "CarnotMessages|apps/carnot-messages/build/carnot-messages.apk|apps/carnot-messages/build.sh"
+    "CarnotPhone|apps/carnot-phone/build/carnot-phone.apk|apps/carnot-phone/build.sh"
 )
 
 verify_patch_files_exist() {
@@ -137,6 +141,8 @@ stage_vendor_carnot() {
     mkdir -p "${vendor_dst}/daemons/carnot-memd" "${vendor_dst}/prebuilts/apps"
 
     cp -R "${SCRIPT_DIR}/vendor_carnot/." "${vendor_dst}/"
+    # Exclude local standalone RRO build outputs so Soong compiles CarnotFrameworkOverlay cleanly from source
+    rm -rf "${vendor_dst}/overlay/CarnotFrameworkOverlay/build"
     cp "${REPO_DIR}/aosp-patches/carnot_lowram.mk" "${vendor_dst}/carnot_lowram.mk"
     cp "${REPO_DIR}/daemons/carnot-memd/carnot_memd.c" "${vendor_dst}/daemons/carnot-memd/carnot_memd.c"
 

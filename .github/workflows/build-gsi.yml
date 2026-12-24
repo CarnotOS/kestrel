@@ -66,8 +66,9 @@ jobs:
       - name: Validate build_gsi.sh shell syntax
         run: |
           bash -n packaging/gsi/build_gsi.sh
+          bash -n packaging/gsi/vendor_carnot/overlay/CarnotFrameworkOverlay/build.sh
           if command -v shellcheck >/dev/null 2>&1; then
-            shellcheck -S error packaging/gsi/build_gsi.sh
+            shellcheck -S error packaging/gsi/build_gsi.sh packaging/gsi/vendor_carnot/overlay/CarnotFrameworkOverlay/build.sh
           fi
 
       - name: Validate build-gsi.yml YAML syntax
@@ -122,7 +123,7 @@ jobs:
             fi
           done
 
-      - name: Build bare-metal Carnot Stage 3 APKs if Android SDK is present
+      - name: Build bare-metal Carnot v1.3 APKs if Android SDK is present
         run: |
           if [ -n "${ANDROID_HOME:-}" ] && [ -d "${ANDROID_HOME}/build-tools" ]; then
             for script in \
@@ -131,7 +132,11 @@ jobs:
               apps/carnot-files/build.sh \
               apps/carnot-clock/build.sh \
               apps/carnot-calc/build.sh \
-              apps/carnot-sysui/build.sh; do
+              apps/carnot-sysui/build.sh \
+              apps/carnot-settings/build.sh \
+              apps/carnot-gallery/build.sh \
+              apps/carnot-messages/build.sh \
+              apps/carnot-phone/build.sh; do
               if [ -x "${script}" ]; then
                 "${script}"
               fi

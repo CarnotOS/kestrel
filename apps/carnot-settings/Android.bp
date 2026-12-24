@@ -1,0 +1,26 @@
+// CarnotOS Kestrel: Soong source-build blueprint for CarnotSettings (org.carnot.settings)
+// Isolated inside its own Soong namespace so prebuilt vendor overlays can coexist cleanly.
+
+soong_namespace {
+}
+
+android_app {
+    name: "CarnotSettings",
+    srcs: [
+        "src/**/*.java",
+    ],
+    manifest: "AndroidManifest.xml",
+    sdk_version: "current",
+    min_sdk_version: "29",
+    target_sdk_version: "35",
+    privileged: true,
+    product_specific: false,
+    system_ext_specific: true,
+    certificate: "platform",
+    optimize: {
+        enabled: false,
+    },
+    dex_preopt: {
+        enabled: true,
+    },
+}

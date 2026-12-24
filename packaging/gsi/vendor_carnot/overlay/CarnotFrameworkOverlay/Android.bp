@@ -1,0 +1,10 @@
+// CarnotOS Kestrel - Static Android 15 Framework Runtime Resource Overlay (RRO)
+// Restyles system dialogs, permission prompts, share sheets, power menu, volume HUD,
+// and fallback Advanced Settings to CarnotOS Obsidian + Signal Coral at 0 B private dirty RAM.
+
+runtime_resource_overlay {
+    name: "CarnotFrameworkOverlay",
+    sdk_version: "current",
+    system_ext_specific: true,
+    product_specific: false,
+}

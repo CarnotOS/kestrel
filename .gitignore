@@ -8,6 +8,7 @@ shell/*/build/
 shell/*.keystore
 apps/*/build/
 apps/*.keystore
+packaging/gsi/vendor_carnot/overlay/*/build/
 daemons/carnot-memd/build/
 daemons/carnot-memd/carnot-memd
 bench/mem_balloon

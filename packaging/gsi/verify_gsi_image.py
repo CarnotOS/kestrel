@@ -612,6 +612,10 @@ def verify_source_overlay(repo_root: Path) -> VerificationReport:
             'name: "CarnotCalc"',
             '"ExactCalculator"',
             'name: "CarnotSystemUI"',
+            'name: "CarnotSettings"',
+            'name: "CarnotGallery"',
+            'name: "CarnotMessages"',
+            'name: "CarnotPhone"',
         ]
         missing_tokens = [t for t in required_bp_tokens if t not in bp_text]
         report.add(
@@ -832,7 +836,57 @@ def verify_source_overlay(repo_root: Path) -> VerificationReport:
             else f"Patch 0007 issue: missing={missing_0007}, unrestricted_perm={unrestricted_perm}",
         )
 
-    # 6. FLASHING.md check (exists + no em dashes)
+    # 6. Static Framework RRO (CarnotFrameworkOverlay) & carnot.mk check
+    rro_dir = vendor_dir / "overlay" / "CarnotFrameworkOverlay"
+    rro_bp = rro_dir / "Android.bp"
+    rro_manifest = rro_dir / "AndroidManifest.xml"
+    rro_config = rro_dir / "res" / "values" / "config.xml"
+    rro_colors = rro_dir / "res" / "values" / "colors.xml"
+    rro_missing = [p.name for p in (rro_bp, rro_manifest, rro_config, rro_colors) if not p.is_file()]
+    if rro_missing:
+        report.add("framework_rro_overlay", False, f"Missing CarnotFrameworkOverlay files: {', '.join(rro_missing)}")
+    else:
+        bp_rro_txt = rro_bp.read_text(encoding="utf-8")
+        man_txt = rro_manifest.read_text(encoding="utf-8")
+        cfg_txt = rro_config.read_text(encoding="utf-8")
+        col_txt = rro_colors.read_text(encoding="utf-8")
+        rro_bal_ok, _ = check_balanced_delimiters(bp_rro_txt)
+        rro_ok = (
+            rro_bal_ok
+            and "runtime_resource_overlay" in bp_rro_txt
+            and 'name: "CarnotFrameworkOverlay"' in bp_rro_txt
+            and 'package="org.carnot.overlay.framework"' in man_txt
+            and 'android:targetPackage="android"' in man_txt
+            and 'android:isStatic="true"' in man_txt
+            and "config_dialogCornerRadius" in cfg_txt
+            and "config_wallpaperMaxScale" in cfg_txt
+            and "system_accent1_500" in col_txt
+            and "accent_device_default_dark" in col_txt
+        )
+        report.add(
+            "framework_rro_overlay",
+            rro_ok,
+            "CarnotFrameworkOverlay static RRO (Soong + Manifest + config/colors) verified"
+            if rro_ok
+            else "CarnotFrameworkOverlay missing required RRO declaration or keys",
+        )
+
+    carnot_mk = vendor_dir / "carnot.mk"
+    if not carnot_mk.is_file():
+        report.add("mk_carnot_mk", False, f"Missing {carnot_mk}")
+    else:
+        cmk_txt = carnot_mk.read_text(encoding="utf-8")
+        req_cmk = ("CarnotSettings", "CarnotGallery", "CarnotMessages", "CarnotPhone", "CarnotFrameworkOverlay")
+        missing_cmk = [t for t in req_cmk if t not in cmk_txt]
+        report.add(
+            "mk_carnot_mk",
+            len(missing_cmk) == 0 and not cmk_txt.rstrip().endswith("\\"),
+            "carnot.mk registers all 4 extended Carnot apps and CarnotFrameworkOverlay"
+            if not missing_cmk
+            else f"carnot.mk missing: {', '.join(missing_cmk)}",
+        )
+
+    # 7. FLASHING.md check (exists + no em dashes)
     flashing_md = gsi_dir / "FLASHING.md"
     if not flashing_md.is_file():
         report.add("flashing_md", False, f"Missing {flashing_md}")

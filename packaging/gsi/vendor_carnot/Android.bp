@@ -138,3 +138,59 @@ android_app_import {
         enabled: true,
     },
 }
+
+// Bare-metal visual-first Settings Hub.
+// Intentionally does not override stock Settings so Advanced System fallback
+// (com.android.settings/.Settings) stays accessible for SIM/VPN/TrebleDroid pages.
+android_app_import {
+    name: "CarnotSettings",
+    apk: "prebuilts/apps/CarnotSettings/CarnotSettings.apk",
+    system_ext_specific: true,
+    certificate: "platform",
+    dex_preopt: {
+        enabled: true,
+    },
+}
+
+// Bare-metal RGB_565 Photo Gallery (replaces stock AOSP Gallery2)
+android_app_import {
+    name: "CarnotGallery",
+    apk: "prebuilts/apps/CarnotGallery/CarnotGallery.apk",
+    product_specific: true,
+    default_dev_cert: true,
+    overrides: [
+        "Gallery2",
+    ],
+    dex_preopt: {
+        enabled: true,
+    },
+}
+
+// Bare-metal SMS & India Smart OTP Inbox (replaces stock AOSP messaging)
+android_app_import {
+    name: "CarnotMessages",
+    apk: "prebuilts/apps/CarnotMessages/CarnotMessages.apk",
+    product_specific: true,
+    default_dev_cert: true,
+    overrides: [
+        "messaging",
+    ],
+    dex_preopt: {
+        enabled: true,
+    },
+}
+
+// Bare-metal Unified Dialer, Recents & Contacts.
+// Intentionally preserves stock Dialer InCallService for cellular voice CTS compliance.
+android_app_import {
+    name: "CarnotPhone",
+    apk: "prebuilts/apps/CarnotPhone/CarnotPhone.apk",
+    product_specific: true,
+    default_dev_cert: true,
+    dex_preopt: {
+        enabled: true,
+    },
+}
+
+// Note: Static Android 15 Framework RRO (CarnotFrameworkOverlay) is defined in
+// overlay/CarnotFrameworkOverlay/Android.bp and discovered automatically by Soong.
