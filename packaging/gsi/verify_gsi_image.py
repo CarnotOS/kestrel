@@ -941,7 +941,8 @@ def verify_source_overlay(repo_root: Path) -> VerificationReport:
     rro_manifest = rro_dir / "AndroidManifest.xml"
     rro_config = rro_dir / "res" / "values" / "config.xml"
     rro_colors = rro_dir / "res" / "values" / "colors.xml"
-    rro_missing = [p.name for p in (rro_bp, rro_manifest, rro_config, rro_colors) if not p.is_file()]
+    rro_webview = rro_dir / "res" / "xml" / "config_webview_packages.xml"
+    rro_missing = [p.name for p in (rro_bp, rro_manifest, rro_config, rro_colors, rro_webview) if not p.is_file()]
     if rro_missing:
         report.add("framework_rro_overlay", False, f"Missing CarnotFrameworkOverlay files: {', '.join(rro_missing)}")
     else:
@@ -949,6 +950,7 @@ def verify_source_overlay(repo_root: Path) -> VerificationReport:
         man_txt = rro_manifest.read_text(encoding="utf-8")
         cfg_txt = rro_config.read_text(encoding="utf-8")
         col_txt = rro_colors.read_text(encoding="utf-8")
+        wv_txt = rro_webview.read_text(encoding="utf-8")
         rro_bal_ok, _ = check_balanced_delimiters(bp_rro_txt)
         rro_ok = (
             rro_bal_ok
@@ -961,13 +963,15 @@ def verify_source_overlay(repo_root: Path) -> VerificationReport:
             and "config_wallpaperMaxScale" in cfg_txt
             and "system_accent1_500" in col_txt
             and "accent_device_default_dark" in col_txt
+            and 'packageName="com.android.webview"' in wv_txt
+            and 'availableByDefault="true"' in wv_txt
         )
         report.add(
             "framework_rro_overlay",
             rro_ok,
-            "CarnotFrameworkOverlay static RRO (Soong + Manifest + config/colors) verified"
+            "CarnotFrameworkOverlay static RRO (Soong + Manifest + config/colors + WebView provider) verified"
             if rro_ok
-            else "CarnotFrameworkOverlay missing required RRO declaration or keys",
+            else "CarnotFrameworkOverlay missing required RRO declaration, WebView provider, or keys",
         )
 
     carnot_mk = vendor_dir / "carnot.mk"
@@ -1004,8 +1008,9 @@ def verify_source_overlay(repo_root: Path) -> VerificationReport:
             "--revert",
             "logcat -G 64K",
             "persist.traced.enable",
-            "max_cached_processes 8",
+            "max_cached_processes 24",
             "cached_apps_freezer enabled",
+            "set-webview-implementation com.android.webview",
             "neuralnetworks",
             "carnot-memd",
             "com.android.federatedcompute.services",
@@ -1022,6 +1027,7 @@ def verify_source_overlay(repo_root: Path) -> VerificationReport:
                 "com.android.phone",
                 "com.android.systemui",
                 "com.android.dialer",
+                "com.android.webview",
                 "com.google.android.gms",
             )
             or p.startswith("com.android.providers.")

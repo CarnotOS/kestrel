@@ -12,6 +12,7 @@ packaging/gsi/vendor_carnot/overlay/*/build/
 daemons/carnot-memd/build/
 daemons/carnot-memd/carnot-memd
 bench/mem_balloon
+bench/stress_burner
 *.pyc
 __pycache__/
 .DS_Store

@@ -36,6 +36,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
+import android.os.SystemClock;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.text.Editable;
@@ -62,6 +63,7 @@ import android.widget.TextView;
 
 import java.io.BufferedReader;
 import java.io.FileReader;
+import java.lang.ref.WeakReference;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -144,8 +146,8 @@ public final class CarnotLauncherActivity extends Activity {
         public void handleMessage(Message msg) {
             if (msg.what == MSG_TICK) {
                 if (!resumed) return;
-                updateHeaderAndStatus();
-                sendEmptyMessageDelayed(MSG_TICK, 5000);
+                updateHeaderAndStatus(false);
+                scheduleNextTick();
             } else if (msg.what == MSG_RELOAD) {
                 if (!isFinishing() && !isDestroyed()) {
                     loadApps();
@@ -172,29 +174,60 @@ public final class CarnotLauncherActivity extends Activity {
     private final BroadcastReceiver themeReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
-            checkStyleAndRecreateIfChanged();
+            applyThemeIfChanged(null);
         }
     };
 
-    private ContentObserver styleObserver;
+    private static final class StyleObserver extends ContentObserver {
+        private final WeakReference<CarnotLauncherActivity> ref;
+
+        StyleObserver(Handler h, CarnotLauncherActivity act) {
+            super(h);
+            this.ref = new WeakReference<>(act);
+        }
+
+        @Override
+        public void onChange(boolean selfChange) {
+            CarnotLauncherActivity act = ref.get();
+            if (act != null && !act.isFinishing() && !act.isDestroyed()) {
+                act.applyThemeIfChanged(null);
+            }
+        }
+    }
+
+    private StyleObserver styleObserver;
     private SimpleDateFormat timeFmt;
     private SimpleDateFormat dateFmt;
 
+    private FrameLayout rootFrame;
+    private LinearLayout rootLayout;
     private CarnotArtView artView;
     private TextView clockView;
     private TextView dateView;
     private TextView battPill;
+    private TextView styleBtn;
+    private SlidersButton panelBtn;
     private StatusPillView statusPill;
     private EditText filterInput;
     private TextView clearSearchBtn;
+    private TextWatcher searchWatcher;
     private GridView gridView;
+    private DockBarView dockBar;
+    private SurfaceDrawable battPillBg;
+    private SurfaceDrawable styleBtnBg;
+    private SurfaceDrawable panelBtnBg;
+    private SurfaceDrawable searchPillBg;
     private AppGridAdapter adapter;
     private AlertDialog activeDialog;
 
     private boolean resumed = false;
+    private boolean imeVisible = false;
+    private long lastSearchTapMs = 0L;
     private boolean pkgReceiverRegistered = false;
     private boolean themeReceiverRegistered = false;
-    private String lastDiagSummary = "";
+    private String lastClock = "";
+    private String lastDate = "";
+    private String lastBatt = "";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -202,28 +235,44 @@ public final class CarnotLauncherActivity extends Activity {
         // RGB_565 halves window surface buffer RAM (2.3 MB vs 4.6 MB on 720x1600)
         getWindow().setFormat(PixelFormat.RGB_565);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
-        initTheme();
+        initTheme(null);
         initSharedTilePaints();
         loadPins();
 
-        FrameLayout frame = new FrameLayout(this);
-        frame.setBackgroundColor(colBg);
+        rootFrame = new FrameLayout(this);
+        rootFrame.setBackgroundColor(colBg);
 
         // 0-FPS 64K-style procedural Canvas art backdrop
         artView = new CarnotArtView(this);
-        frame.addView(artView, new FrameLayout.LayoutParams(
+        rootFrame.addView(artView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setFocusableInTouchMode(true);
+        rootLayout = new LinearLayout(this);
+        rootLayout.setOrientation(LinearLayout.VERTICAL);
+        rootLayout.setFocusable(true);
+        rootLayout.setFocusableInTouchMode(true);
+        rootLayout.setDescendantFocusability(ViewGroup.FOCUS_BEFORE_DESCENDANTS);
         final int padH = dp(18);
-        root.setPadding(padH, dp(36), padH, dp(14));
-        root.setOnApplyWindowInsetsListener((v, insets) -> {
+        rootLayout.setPadding(padH, dp(36), padH, dp(14));
+        rootLayout.setOnApplyWindowInsetsListener((v, insets) -> {
             if (Build.VERSION.SDK_INT >= 30) {
                 int top = insets.getInsets(WindowInsets.Type.statusBars()).top;
                 int bot = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
                 v.setPadding(padH, Math.max(dp(14), top + dp(10)), padH, Math.max(dp(10), bot + dp(6)));
+                boolean nowIme = insets.isVisible(WindowInsets.Type.ime());
+                if (nowIme) {
+                    imeVisible = true;
+                    if (filterInput != null && filterInput.hasFocus()) {
+                        filterInput.setCursorVisible(true);
+                    }
+                } else {
+                    boolean wasIme = imeVisible;
+                    imeVisible = false;
+                    if (wasIme || (filterInput != null && filterInput.hasFocus()
+                            && SystemClock.uptimeMillis() - lastSearchTapMs > 500L)) {
+                        clearSearchFocus();
+                    }
+                }
             }
             return insets;
         });
@@ -263,16 +312,18 @@ public final class CarnotLauncherActivity extends Activity {
         battPill.setFontFeatureSettings("tnum");
         battPill.setGravity(Gravity.CENTER);
         battPill.setPadding(dp(9), dp(7), dp(9), dp(7));
-        battPill.setBackground(new SurfaceDrawable(s1Glass, colPressed, colHairline, colSpecular, dp(18)));
+        battPillBg = new SurfaceDrawable(s1Glass, colPressed, colHairline, colSpecular, dp(18));
+        battPill.setBackground(battPillBg);
         applyMonoLayer(battPill);
         headerRow.addView(battPill);
 
-        TextView styleBtn = new TextView(this);
+        styleBtn = new TextView(this);
         styleBtn.setText("\uD83C\uDFA8");
         styleBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
         styleBtn.setGravity(Gravity.CENTER);
         styleBtn.setContentDescription("Style");
-        styleBtn.setBackground(new SurfaceDrawable(s2Glass, colPressed, colHairline, colSpecular, dp(20)));
+        styleBtnBg = new SurfaceDrawable(s2Glass, colPressed, colHairline, colSpecular, dp(20));
+        styleBtn.setBackground(styleBtnBg);
         applyMonoLayer(styleBtn);
         attachPressFeedback(styleBtn);
         styleBtn.setOnClickListener(v -> showStylePicker());
@@ -280,9 +331,10 @@ public final class CarnotLauncherActivity extends Activity {
         sbLp.leftMargin = dp(6);
         headerRow.addView(styleBtn, sbLp);
 
-        SlidersButton panelBtn = new SlidersButton(this);
+        panelBtn = new SlidersButton(this);
         panelBtn.setContentDescription("Controls");
-        panelBtn.setBackground(new SurfaceDrawable(s2Glass, colPressed, colHairline, colSpecular, dp(20)));
+        panelBtnBg = new SurfaceDrawable(s2Glass, colPressed, colHairline, colSpecular, dp(20));
+        panelBtn.setBackground(panelBtnBg);
         attachPressFeedback(panelBtn);
         panelBtn.setOnClickListener(v -> openQuickPanel());
         LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(dp(40), dp(40));
@@ -292,20 +344,21 @@ public final class CarnotLauncherActivity extends Activity {
         LinearLayout.LayoutParams hrLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         hrLp.bottomMargin = dp(14);
-        root.addView(headerRow, hrLp);
+        rootLayout.addView(headerRow, hrLp);
 
         // 2. Single-View Canvas Calm Status Pill (1 View replacing 8 nested Views!)
         statusPill = new StatusPillView(this);
         LinearLayout.LayoutParams spCardLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         spCardLp.bottomMargin = dp(12);
-        root.addView(statusPill, spCardLp);
+        rootLayout.addView(statusPill, spCardLp);
 
         // 3. Friendly Rounded Search Pill
         LinearLayout searchPill = new LinearLayout(this);
         searchPill.setOrientation(LinearLayout.HORIZONTAL);
         searchPill.setGravity(Gravity.CENTER_VERTICAL);
-        searchPill.setBackground(new SurfaceDrawable(s1Glass, s1Glass, colHairline, colSpecular, dp(24)));
+        searchPillBg = new SurfaceDrawable(s1Glass, s1Glass, colHairline, colSpecular, dp(24));
+        searchPill.setBackground(searchPillBg);
         searchPill.setPadding(dp(14), dp(2), dp(10), dp(2));
 
         filterInput = new EditText(this);
@@ -315,7 +368,22 @@ public final class CarnotLauncherActivity extends Activity {
         filterInput.setBackground(null);
         filterInput.setPadding(0, dp(9), dp(6), dp(9));
         filterInput.setSingleLine(true);
+        filterInput.setCursorVisible(false);
         filterInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        filterInput.setOnTouchListener((v, ev) -> {
+            if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                lastSearchTapMs = SystemClock.uptimeMillis();
+                filterInput.setCursorVisible(true);
+            }
+            return false;
+        });
+        filterInput.setOnFocusChangeListener((v, hasFocus) -> {
+            if (!hasFocus) {
+                filterInput.setCursorVisible(false);
+            } else if (imeVisible || SystemClock.uptimeMillis() - lastSearchTapMs <= 500L) {
+                filterInput.setCursorVisible(true);
+            }
+        });
         searchPill.addView(filterInput, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
 
@@ -331,7 +399,7 @@ public final class CarnotLauncherActivity extends Activity {
         LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         spLp.bottomMargin = dp(12);
-        root.addView(searchPill, spLp);
+        rootLayout.addView(searchPill, spLp);
 
         // 4. 4-Column Visual App Icon Grid (1 single-View AppTileView per cell = 4x fewer Views!)
         gridView = new GridView(this);
@@ -360,15 +428,15 @@ public final class CarnotLauncherActivity extends Activity {
             }
             return false;
         });
-        root.addView(gridView, new LinearLayout.LayoutParams(
+        rootLayout.addView(gridView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
 
         // 5. Single-View Canvas Bottom Visual Dock (1 View replacing 14 Views!)
-        DockBarView dockBar = new DockBarView(this);
-        root.addView(dockBar, new LinearLayout.LayoutParams(
+        dockBar = new DockBarView(this);
+        rootLayout.addView(dockBar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        filterInput.addTextChangedListener(new TextWatcher() {
+        searchWatcher = new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
                 String q = (s == null) ? "" : s.toString();
@@ -376,11 +444,13 @@ public final class CarnotLauncherActivity extends Activity {
                 applyFilter(q);
             }
             @Override public void afterTextChanged(Editable s) {}
-        });
+        };
+        filterInput.addTextChangedListener(searchWatcher);
 
-        frame.addView(root, new FrameLayout.LayoutParams(
+        rootFrame.addView(rootLayout, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        setContentView(frame);
+        setContentView(rootFrame);
+        clearSearchFocus();
         applySystemBarAppearance();
         loadApps();
         registerReceivers();
@@ -421,12 +491,7 @@ public final class CarnotLauncherActivity extends Activity {
         themeReceiverRegistered = true;
 
         try {
-            styleObserver = new ContentObserver(handler) {
-                @Override
-                public void onChange(boolean selfChange) {
-                    checkStyleAndRecreateIfChanged();
-                }
-            };
+            styleObserver = new StyleObserver(handler, this);
             getContentResolver().registerContentObserver(
                     Settings.System.getUriFor(KEY_STYLE), false, styleObserver);
         } catch (Throwable ignored) {}
@@ -453,56 +518,111 @@ public final class CarnotLauncherActivity extends Activity {
         } catch (Throwable ignored) {}
     }
 
-    private void checkStyleAndRecreateIfChanged() {
-        String latest = readStyleKey();
-        if (!latest.equals(activeStyleKey) && !isFinishing() && !isDestroyed()) {
-            recreate();
+    private boolean isDarkConfig(Configuration cfg) {
+        Configuration c = (cfg != null) ? cfg : getResources().getConfiguration();
+        return (c.uiMode & Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_NO;
+    }
+
+    private void applyThemeIfChanged(Configuration cfg) {
+        if (isFinishing() || isDestroyed()) return;
+        String latestStyle = readStyleKey();
+        boolean latestDark = isDarkConfig(cfg);
+        if (latestStyle.equals(activeStyleKey) && latestDark == darkMode) return;
+        int prevS2 = colS2;
+        initTheme(cfg);
+        initSharedTilePaints();
+        dismissDialog();
+
+        int s1Glass = withAlpha(colS1, 0xE6);
+        int s2Glass = withAlpha(colS2, 0xEE);
+        if (rootFrame != null) rootFrame.setBackgroundColor(colBg);
+        if (clockView != null) clockView.setTextColor(colInk);
+        if (dateView != null) dateView.setTextColor(colSecondary);
+        if (battPill != null) {
+            battPill.setTextColor(colInk);
+            if (battPillBg != null) battPillBg.setColors(s1Glass, colPressed, colHairline, colSpecular);
+            applyMonoLayer(battPill);
+            battPill.invalidate();
         }
+        if (styleBtn != null) {
+            if (styleBtnBg != null) styleBtnBg.setColors(s2Glass, colPressed, colHairline, colSpecular);
+            applyMonoLayer(styleBtn);
+            styleBtn.invalidate();
+        }
+        if (panelBtn != null) {
+            if (panelBtnBg != null) panelBtnBg.setColors(s2Glass, colPressed, colHairline, colSpecular);
+            panelBtn.refreshTheme();
+        }
+        if (searchPillBg != null) searchPillBg.setColors(s1Glass, s1Glass, colHairline, colSpecular);
+        if (filterInput != null) {
+            filterInput.setHintTextColor(colSecondary);
+            filterInput.setTextColor(colInk);
+        }
+        if (clearSearchBtn != null) clearSearchBtn.setTextColor(colSecondary);
+        if (statusPill != null) statusPill.refreshTheme();
+        if (dockBar != null) dockBar.refreshTheme();
+        if (artView != null) {
+            artView.releaseTransient();
+            artView.invalidate();
+        }
+        if (prevS2 != colS2) recycleIconCache();
+        if (adapter != null) adapter.notifyDataSetChanged();
+        applySystemBarAppearance();
+        updateHeaderAndStatus(true);
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        applyThemeIfChanged(newConfig);
     }
 
     private static final String[] THEME_NAMES = {
         "Obsidian Coral", "Warm Paper", "Carbon Monolith", "E-Ink Paper",
         "Midnight Silk", "Cloud Mint", "Graphite Studio", "Chalk Studio"
     };
-    // Columns: bg, s1, s2, pressed, hairline, specular, ink, secondary, accent, accentInk, ok, sky, amber, rose, art0, art1, art2
-    private static final int[][] THEMES = {
-        {0xFF06070A, 0xFF101418, 0xFF181C20, 0xFF282C30, 0xFF282C30, 0xFF383C40, 0xFFF7F7F7, 0xFFA5A6A5, 0xFFFF5918, 0xFFFFFFFF, 0xFF31D77B, 0xFF42B6FF, 0xFFFFBE31, 0xFFFF4942, 0xFFFF5918, 0xFF31D77B, 0xFF42B6FF},
-        {0xFFF7F3EC, 0xFFEFEBE7, 0xFFFFFFFF, 0xFFE5DFD7, 0xFFD6D3CE, 0xFFFFFFFF, 0xFF181818, 0xFF525552, 0xFFD94612, 0xFFFFFFFF, 0xFF0F8A47, 0xFF0869AD, 0xFF945500, 0xFFC62821, 0xFFF59E0B, 0xFFFB7185, 0xFF38BDF8},
-        {0xFF000000, 0xFF141416, 0xFF202024, 0xFF2C2C32, 0xFF2C2C30, 0xFF3E3E44, 0xFFF5F5F5, 0xFFA1A1AA, 0xFFF5F5F5, 0xFF0A0A0C, 0xFFFF5918, 0xFFA1A1AA, 0xFFD4D4D8, 0xFFA1A1AA, 0xFFFFFFFF, 0xFFA1A1AA, 0xFF52525B},
-        {0xFFF4F1EA, 0xFFE8E4DC, 0xFFFFFEFA, 0xFFDDD8CE, 0xFFCCC7BC, 0xFFFFFFFF, 0xFF181818, 0xFF57534E, 0xFF181818, 0xFFF4F1EA, 0xFF181818, 0xFF57534E, 0xFF57534E, 0xFF57534E, 0xFF181818, 0xFF71717A, 0xFFA1A1AA},
-        {0xFF0B1020, 0xFF141E34, 0xFF202E4C, 0xFF2B3D63, 0xFF2A3B5E, 0xFF3C5280, 0xFFF1F5F9, 0xFF94A3B8, 0xFF2DD4BF, 0xFF06201D, 0xFF34D399, 0xFF38BDF8, 0xFF818CF8, 0xFFFB7185, 0xFF38BDF8, 0xFF2DD4BF, 0xFF818CF8},
-        {0xFFF3F7F6, 0xFFE5EFEC, 0xFFFFFFFF, 0xFFD7E5E1, 0xFFC8DCD6, 0xFFFFFFFF, 0xFF0F172A, 0xFF475569, 0xFF0D9488, 0xFFFFFFFF, 0xFF059669, 0xFF0284C7, 0xFF7C3AED, 0xFFE11D48, 0xFF14B8A6, 0xFF38BDF8, 0xFFA78BFA},
-        {0xFF121316, 0xFF1C1E23, 0xFF282B33, 0xFF343842, 0xFF323640, 0xFF454A57, 0xFFF1F5F9, 0xFF94A3B8, 0xFFE2E6EE, 0xFF121316, 0xFFCBD5E1, 0xFF94A3B8, 0xFFCBD5E1, 0xFF94A3B8, 0xFFE2E8F0, 0xFF94A3B8, 0xFF475569},
-        {0xFFF2F4F7, 0xFFE8ECF2, 0xFFFFFFFF, 0xFFDCE2EC, 0xFFCBD5E1, 0xFFFFFFFF, 0xFF0F172A, 0xFF475569, 0xFF0F172A, 0xFFFFFFFF, 0xFF334155, 0xFF475569, 0xFF475569, 0xFF475569, 0xFF0F172A, 0xFF64748B, 0xFF94A3B8}
+    // 8 themes x 17 colors: bg, s1, s2, pressed, hairline, specular, ink, secondary, accent, accentInk, ok, sky, amber, rose, art0, art1, art2
+    private static final int[] THEMES = {
+        0xFF06070A, 0xFF101418, 0xFF181C20, 0xFF282C30, 0xFF282C30, 0xFF383C40, 0xFFF7F7F7, 0xFFA5A6A5, 0xFFFF5918, 0xFFFFFFFF, 0xFF31D77B, 0xFF42B6FF, 0xFFFFBE31, 0xFFFF4942, 0xFFFF5918, 0xFF31D77B, 0xFF42B6FF,
+        0xFFF7F3EC, 0xFFEFEBE7, 0xFFFFFFFF, 0xFFE5DFD7, 0xFFD6D3CE, 0xFFFFFFFF, 0xFF181818, 0xFF525552, 0xFFD94612, 0xFFFFFFFF, 0xFF0F8A47, 0xFF0869AD, 0xFF945500, 0xFFC62821, 0xFFF59E0B, 0xFFFB7185, 0xFF38BDF8,
+        0xFF000000, 0xFF141416, 0xFF202024, 0xFF2C2C32, 0xFF2C2C30, 0xFF3E3E44, 0xFFF5F5F5, 0xFFA1A1AA, 0xFFF5F5F5, 0xFF0A0A0C, 0xFFFF5918, 0xFFA1A1AA, 0xFFD4D4D8, 0xFFA1A1AA, 0xFFFFFFFF, 0xFFA1A1AA, 0xFF52525B,
+        0xFFF4F1EA, 0xFFE8E4DC, 0xFFFFFEFA, 0xFFDDD8CE, 0xFFCCC7BC, 0xFFFFFFFF, 0xFF181818, 0xFF57534E, 0xFF181818, 0xFFF4F1EA, 0xFF181818, 0xFF57534E, 0xFF57534E, 0xFF57534E, 0xFF181818, 0xFF71717A, 0xFFA1A1AA,
+        0xFF0B1020, 0xFF141E34, 0xFF202E4C, 0xFF2B3D63, 0xFF2A3B5E, 0xFF3C5280, 0xFFF1F5F9, 0xFF94A3B8, 0xFF2DD4BF, 0xFF06201D, 0xFF34D399, 0xFF38BDF8, 0xFF818CF8, 0xFFFB7185, 0xFF38BDF8, 0xFF2DD4BF, 0xFF818CF8,
+        0xFFF3F7F6, 0xFFE5EFEC, 0xFFFFFFFF, 0xFFD7E5E1, 0xFFC8DCD6, 0xFFFFFFFF, 0xFF0F172A, 0xFF475569, 0xFF0D9488, 0xFFFFFFFF, 0xFF059669, 0xFF0284C7, 0xFF7C3AED, 0xFFE11D48, 0xFF14B8A6, 0xFF38BDF8, 0xFFA78BFA,
+        0xFF121316, 0xFF1C1E23, 0xFF282B33, 0xFF343842, 0xFF323640, 0xFF454A57, 0xFFF1F5F9, 0xFF94A3B8, 0xFFE2E6EE, 0xFF121316, 0xFFCBD5E1, 0xFF94A3B8, 0xFFCBD5E1, 0xFF94A3B8, 0xFFE2E8F0, 0xFF94A3B8, 0xFF475569,
+        0xFFF2F4F7, 0xFFE8ECF2, 0xFFFFFFFF, 0xFFDCE2EC, 0xFFCBD5E1, 0xFFFFFFFF, 0xFF0F172A, 0xFF475569, 0xFF0F172A, 0xFFFFFFFF, 0xFF334155, 0xFF475569, 0xFF475569, 0xFF475569, 0xFF0F172A, 0xFF64748B, 0xFF94A3B8
     };
 
-    private void initTheme() {
-        int night = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
-        darkMode = (night != Configuration.UI_MODE_NIGHT_NO);
+    private void initTheme(Configuration cfg) {
+        darkMode = isDarkConfig(cfg);
         activeStyleKey = readStyleKey();
         String[] parts = activeStyleKey.split(":");
         coolTone = parts.length > 0 && "cool".equals(parts[0]);
         monoMode = parts.length > 1 && "mono".equals(parts[1]);
         artMode = (parts.length > 2 && isValidArt(parts[2])) ? parts[2] : "waves";
 
-        ColorMatrix cm = new ColorMatrix();
-        cm.setSaturation(0f);
-        monoFilter = new ColorMatrixColorFilter(cm);
+        if (monoFilter == null) {
+            ColorMatrix cm = new ColorMatrix();
+            cm.setSaturation(0f);
+            monoFilter = new ColorMatrixColorFilter(cm);
+        }
         if (monoMode) {
-            monoLayerPaint = new Paint();
-            monoLayerPaint.setColorFilter(monoFilter);
+            if (monoLayerPaint == null) {
+                monoLayerPaint = new Paint();
+                monoLayerPaint.setColorFilter(monoFilter);
+            }
         } else {
             monoLayerPaint = null;
         }
 
         int idx = (coolTone ? 4 : 0) + (monoMode ? 2 : 0) + (darkMode ? 0 : 1);
         themeName = THEME_NAMES[idx];
-        int[] t = THEMES[idx];
-        colBg = t[0]; colS1 = t[1]; colS2 = t[2]; colPressed = t[3];
-        colHairline = t[4]; colSpecular = t[5]; colInk = t[6]; colSecondary = t[7];
-        colAccent = t[8]; colAccentInk = t[9]; colOk = t[10]; colSky = t[11];
-        colAmber = t[12]; colRose = t[13];
-        colArt[0] = t[14]; colArt[1] = t[15]; colArt[2] = t[16];
+        int o = idx * 17;
+        colBg = THEMES[o]; colS1 = THEMES[o + 1]; colS2 = THEMES[o + 2]; colPressed = THEMES[o + 3];
+        colHairline = THEMES[o + 4]; colSpecular = THEMES[o + 5]; colInk = THEMES[o + 6]; colSecondary = THEMES[o + 7];
+        colAccent = THEMES[o + 8]; colAccentInk = THEMES[o + 9]; colOk = THEMES[o + 10]; colSky = THEMES[o + 11];
+        colAmber = THEMES[o + 12]; colRose = THEMES[o + 13];
+        colArt[0] = THEMES[o + 14]; colArt[1] = THEMES[o + 15]; colArt[2] = THEMES[o + 16];
     }
 
     private static boolean isValidArt(String a) {
@@ -529,6 +649,12 @@ public final class CarnotLauncherActivity extends Activity {
         } catch (Throwable ignored) {}
     }
 
+    private AlertDialog.Builder dialogBuilder() {
+        return new AlertDialog.Builder(this, darkMode
+                ? android.R.style.Theme_DeviceDefault_Dialog_Alert
+                : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert);
+    }
+
     private void showStylePicker() {
         dismissDialog();
         String toneStr = coolTone ? "cool" : "warm";
@@ -542,7 +668,7 @@ public final class CarnotLauncherActivity extends Activity {
             (artMark("dots") + "\u28FF Backdrop: Dots"),
             (artMark("clean") + "\u25FB\uFE0F Backdrop: Clean")
         };
-        activeDialog = new AlertDialog.Builder(this)
+        activeDialog = dialogBuilder()
                 .setTitle(themeName + " \u00B7 " + artLabel(artMode))
                 .setItems(items, (d, which) -> {
                     activeDialog = null;
@@ -557,7 +683,7 @@ public final class CarnotLauncherActivity extends Activity {
                     else if (which == 5) nextArt = "dots";
                     else if (which == 6) nextArt = "clean";
                     saveStyleKey(nextTone + ":" + nextColor + ":" + nextArt);
-                    recreate();
+                    applyThemeIfChanged(null);
                 })
                 .show();
     }
@@ -583,14 +709,27 @@ public final class CarnotLauncherActivity extends Activity {
         });
     }
 
+    private void clearSearchFocus() {
+        if (filterInput != null) {
+            filterInput.setCursorVisible(false);
+            if (filterInput.hasFocus()) filterInput.clearFocus();
+        }
+        if (rootLayout != null) rootLayout.requestFocus();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        imeVisible = false;
+        clearSearchFocus();
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
-        if (!readStyleKey().equals(activeStyleKey)) {
-            recreate();
-            return;
-        }
         resumed = true;
+        if (!imeVisible) clearSearchFocus();
+        applyThemeIfChanged(null);
         if (allApps.isEmpty()) {
             loadApps();
         } else {
@@ -604,9 +743,22 @@ public final class CarnotLauncherActivity extends Activity {
             }
         }
         if (artView != null) artView.invalidate();
-        updateHeaderAndStatus();
+        updateHeaderAndStatus(false);
+        scheduleNextTick();
+    }
+
+    private void scheduleNextTick() {
         handler.removeMessages(MSG_TICK);
-        handler.sendEmptyMessageDelayed(MSG_TICK, 5000);
+        if (!resumed) return;
+        long delayMs;
+        if (statusPill != null && statusPill.isExpanded()) {
+            delayMs = 5000L;
+        } else {
+            // Wake only on the next :00 minute boundary for true 0-FPS idle CPU
+            long rem = 60000L - (System.currentTimeMillis() % 60000L);
+            delayMs = Math.max(1000L, rem + 50L);
+        }
+        handler.sendEmptyMessageDelayed(MSG_TICK, delayMs);
     }
 
     @Override
@@ -619,6 +771,8 @@ public final class CarnotLauncherActivity extends Activity {
     @Override
     protected void onStop() {
         resumed = false;
+        imeVisible = false;
+        clearSearchFocus();
         handler.removeMessages(MSG_TICK);
         releaseHiddenResources();
         super.onStop();
@@ -626,8 +780,19 @@ public final class CarnotLauncherActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        resumed = false;
         handler.removeCallbacksAndMessages(null);
         dismissDialog();
+        if (filterInput != null && searchWatcher != null) {
+            filterInput.removeTextChangedListener(searchWatcher);
+            searchWatcher = null;
+        }
+        if (rootLayout != null) {
+            rootLayout.setOnApplyWindowInsetsListener(null);
+        }
+        if (gridView != null) {
+            gridView.setAdapter(null);
+        }
         recycleIconCache();
         if (artView != null) artView.releaseTransient();
         if (pkgReceiverRegistered) {
@@ -698,10 +863,12 @@ public final class CarnotLauncherActivity extends Activity {
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
+        clearSearchFocus();
         if (filterInput != null && filterInput.getText().length() > 0) {
             filterInput.setText("");
         } else if (statusPill != null && statusPill.isExpanded()) {
             statusPill.collapse();
+            scheduleNextTick();
         }
     }
 
@@ -729,7 +896,7 @@ public final class CarnotLauncherActivity extends Activity {
             isPinned ? "Unpin from top" : "\u2B50 Pin to top",
             "App info"
         };
-        activeDialog = new AlertDialog.Builder(this)
+        activeDialog = dialogBuilder()
                 .setTitle(entry.shortLabel)
                 .setItems(items, (d, which) -> {
                     activeDialog = null;
@@ -747,10 +914,9 @@ public final class CarnotLauncherActivity extends Activity {
 
     private void showDiagnosticsDialog() {
         dismissDialog();
-        updateHeaderAndStatus();
-        activeDialog = new AlertDialog.Builder(this)
+        activeDialog = dialogBuilder()
                 .setTitle("CarnotOS Diagnostics")
-                .setMessage(lastDiagSummary)
+                .setMessage(buildDiagnosticsSummary())
                 .setPositiveButton("Close", null)
                 .show();
     }
@@ -794,23 +960,32 @@ public final class CarnotLauncherActivity extends Activity {
             }
         }
         sortAndRefresh();
-        if (resumed) updateHeaderAndStatus();
+        if (resumed) updateHeaderAndStatus(false);
+    }
+
+    private static final String[] CARNOT_META = {
+        "org.carnot.sysui", "Controls", "\uD83C\uDF9B\uFE0F",
+        "org.carnot.calc", "Calc", "\uD83E\uDDEE",
+        "org.carnot.clock", "Clock", "\uD83D\uDD52",
+        "org.carnot.files", "Files", "\uD83D\uDCC1",
+        "org.carnot.settings", "Settings", "\u2699\uFE0F",
+        "org.carnot.gallery", "Photos", "\uD83D\uDDBC\uFE0F",
+        "org.carnot.messages", "Messages", "\uD83D\uDCAC",
+        "org.carnot.phone", "Phone", "\uD83D\uDCDE",
+        "org.carnot.nativeshell", "Native", "\u26A1"
+    };
+
+    private static int carnotIndex(String pkg) {
+        for (int i = 0; i < CARNOT_META.length; i += 3) {
+            if (CARNOT_META[i].equals(pkg)) return i / 3;
+        }
+        return -1;
     }
 
     private static String shortenLabel(String pkg, String label) {
-        if ("org.carnot.sysui".equals(pkg)) return "Controls";
-        if ("org.carnot.calc".equals(pkg)) return "Calc";
-        if ("org.carnot.clock".equals(pkg)) return "Clock";
-        if ("org.carnot.files".equals(pkg)) return "Files";
-        if ("org.carnot.settings".equals(pkg)) return "Settings";
-        if ("org.carnot.gallery".equals(pkg)) return "Photos";
-        if ("org.carnot.messages".equals(pkg)) return "Messages";
-        if ("org.carnot.phone".equals(pkg)) return "Phone";
-        if ("org.carnot.nativeshell".equals(pkg)) return "Native";
-        if (label.startsWith("Carnot ") && label.length() > 7) {
-            return label.substring(7).trim();
-        }
-        return label;
+        int i = carnotIndex(pkg);
+        if (i >= 0) return CARNOT_META[i * 3 + 1];
+        return (label.startsWith("Carnot ") && label.length() > 7) ? label.substring(7).trim() : label;
     }
 
     private void sortAndRefresh() {
@@ -880,40 +1055,68 @@ public final class CarnotLauncherActivity extends Activity {
         } catch (Throwable ignored) {}
     }
 
-    private void updateHeaderAndStatus() {
+    private void readMemInfo(long[] out) {
+        out[0] = 0; out[1] = 0; out[2] = 0; out[3] = 0;
+        try (BufferedReader br = new BufferedReader(new FileReader("/proc/meminfo"))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                if (line.startsWith("MemTotal:")) out[0] = parseKb(line);
+                else if (line.startsWith("MemAvailable:")) out[1] = parseKb(line);
+                else if (line.startsWith("SwapTotal:")) out[2] = parseKb(line);
+                else if (line.startsWith("SwapFree:")) out[3] = parseKb(line);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void updateHeaderAndStatus(boolean forceStatus) {
         if (timeFmt == null) timeFmt = new SimpleDateFormat("HH:mm", Locale.getDefault());
         if (dateFmt == null) dateFmt = new SimpleDateFormat("EEE, d MMM", Locale.getDefault());
 
         Date now = new Date();
-        clockView.setText(timeFmt.format(now));
-        dateView.setText(dateFmt.format(now));
+        String tStr = timeFmt.format(now);
+        if (!tStr.equals(lastClock)) {
+            lastClock = tStr;
+            clockView.setText(tStr);
+        }
+        String dStr = dateFmt.format(now);
+        if (!dStr.equals(lastDate)) {
+            lastDate = dStr;
+            dateView.setText(dStr);
+        }
 
         int battPct = -1;
         try {
             BatteryManager bm = (BatteryManager) getSystemService(BATTERY_SERVICE);
             if (bm != null) battPct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
         } catch (Throwable ignored) {}
-        battPill.setText("\uD83D\uDD0B " + (battPct >= 0 ? (battPct + "%") : "--"));
+        String bStr = "\uD83D\uDD0B " + (battPct >= 0 ? (battPct + "%") : "--");
+        if (!bStr.equals(lastBatt)) {
+            lastBatt = bStr;
+            battPill.setText(bStr);
+        }
 
-        long totalKb = 0, availKb = 0, swapTotalKb = 0, swapFreeKb = 0;
-        try (BufferedReader br = new BufferedReader(new FileReader("/proc/meminfo"))) {
-            String line;
-            while ((line = br.readLine()) != null) {
-                if (line.startsWith("MemTotal:")) totalKb = parseKb(line);
-                else if (line.startsWith("MemAvailable:")) availKb = parseKb(line);
-                else if (line.startsWith("SwapTotal:")) swapTotalKb = parseKb(line);
-                else if (line.startsWith("SwapFree:")) swapFreeKb = parseKb(line);
-            }
-        } catch (Throwable ignored) {}
-
+        long[] mem = new long[4];
+        readMemInfo(mem);
+        long totalKb = mem[0], availKb = mem[1];
         int freePct = (totalKb > 0) ? (int) Math.max(0, Math.min(100, (availKb * 100L) / totalKb)) : 50;
         String mood = (freePct >= 35) ? "Smooth" : (freePct >= 20 ? "Steady" : "Busy");
         int dotColor = (freePct >= 35) ? colOk : (freePct >= 20 ? colAmber : colRose);
         float usedFrac = (totalKb > 0) ? Math.max(0.05f, Math.min(1f, 1f - ((float) availKb / totalKb))) : 0.4f;
-        String details = String.format(Locale.US,
-                "%.1f GB free of %.1f GB  \u00B7  Hold for diagnostics",
-                availKb / 1048576f, totalKb / 1048576f);
-        statusPill.update(dotColor, "\u26A1 " + mood + " \u00B7 " + freePct + "% Free", usedFrac, details);
+        String details = (statusPill != null && statusPill.isExpanded())
+                ? String.format(Locale.US, "%.1f GB free of %.1f GB  \u00B7  Hold for diagnostics",
+                        availKb / 1048576f, totalKb / 1048576f)
+                : "";
+        if (statusPill != null) {
+            statusPill.update(dotColor, "\u26A1 " + mood + " \u00B7 " + freePct + "% Free",
+                    usedFrac, details, forceStatus);
+        }
+    }
+
+    private String buildDiagnosticsSummary() {
+        long[] mem = new long[4];
+        readMemInfo(mem);
+        long totalKb = mem[0], availKb = mem[1], swapTotalKb = mem[2], swapFreeKb = mem[3];
+        int freePct = (totalKb > 0) ? (int) Math.max(0, Math.min(100, (availKb * 100L) / totalKb)) : 50;
 
         String reclaimed = "0", coldOps = "0", psiSome = "0.00", memdRss = "?", frozen = "0";
         long sysuiDramKb = -1L, gmsDramKb = -1L;
@@ -940,7 +1143,7 @@ public final class CarnotLauncherActivity extends Activity {
             } catch (Throwable ignored) {}
         }
         long swapUsedMb = Math.max(0L, (swapTotalKb - swapFreeKb) / 1024);
-        lastDiagSummary = String.format(Locale.US,
+        return String.format(Locale.US,
                 "Theme: %s (%s)\n" +
                 "RAM Free: %d / %d MB (%d%%)\n" +
                 "ZRAM Used: %d MB  |  PSI: %s%%\n" +
@@ -979,33 +1182,25 @@ public final class CarnotLauncherActivity extends Activity {
     }
 
     private String builtinEmojiFor(String pkg) {
-        if ("org.carnot.calc".equals(pkg)) return "\uD83E\uDDEE";
-        if ("org.carnot.clock".equals(pkg)) return "\uD83D\uDD52";
-        if ("org.carnot.files".equals(pkg)) return "\uD83D\uDCC1";
-        if ("org.carnot.sysui".equals(pkg)) return "\uD83C\uDF9B\uFE0F";
-        if ("org.carnot.settings".equals(pkg)) return "\u2699\uFE0F";
-        if ("org.carnot.gallery".equals(pkg)) return "\uD83D\uDDBC\uFE0F";
-        if ("org.carnot.messages".equals(pkg)) return "\uD83D\uDCAC";
-        if ("org.carnot.phone".equals(pkg)) return "\uD83D\uDCDE";
-        if ("org.carnot.nativeshell".equals(pkg)) return "\u26A1";
-        return null;
+        int i = carnotIndex(pkg);
+        return (i >= 0) ? CARNOT_META[i * 3 + 2] : null;
     }
 
     private int builtinToneFor(String pkg) {
-        if ("org.carnot.calc".equals(pkg)) return colAccent;
-        if ("org.carnot.clock".equals(pkg)) return colAmber;
-        if ("org.carnot.files".equals(pkg)) return colSky;
-        if ("org.carnot.sysui".equals(pkg)) return colOk;
-        if ("org.carnot.settings".equals(pkg)) return colSecondary;
-        if ("org.carnot.gallery".equals(pkg)) return colRose;
-        if ("org.carnot.messages".equals(pkg)) return colSky;
-        if ("org.carnot.phone".equals(pkg)) return colOk;
+        int i = carnotIndex(pkg);
+        if (i == 1) return colAccent;
+        if (i == 2) return colAmber;
+        if (i == 3 || i == 6) return colSky;
+        if (i == 4) return colSecondary;
+        if (i == 5) return colRose;
         return colOk;
     }
 
     private void applyMonoLayer(View v) {
         if (monoMode && monoLayerPaint != null) {
             v.setLayerType(View.LAYER_TYPE_SOFTWARE, monoLayerPaint);
+        } else if (v.getLayerType() != View.LAYER_TYPE_NONE) {
+            v.setLayerType(View.LAYER_TYPE_NONE, null);
         }
     }
 
@@ -1214,13 +1409,20 @@ public final class CarnotLauncherActivity extends Activity {
                 expanded = !expanded;
                 requestLayout();
                 invalidate();
-                updateHeaderAndStatus();
+                updateHeaderAndStatus(true);
+                scheduleNextTick();
             });
             setOnLongClickListener(v -> {
                 performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
                 showDiagnosticsDialog();
                 return true;
             });
+        }
+
+        void refreshTheme() {
+            textP.setColor(colInk);
+            subP.setColor(colSecondary);
+            invalidate();
         }
 
         boolean isExpanded() { return expanded; }
@@ -1233,12 +1435,16 @@ public final class CarnotLauncherActivity extends Activity {
             }
         }
 
-        void update(int dotCol, String label, float frac, String detailLine) {
+        void update(int dotCol, String label, float frac, String detailLine, boolean force) {
+            boolean changed = force || (this.dotColor != dotCol)
+                    || !label.equals(this.primary)
+                    || (expanded && (Math.abs(this.usedFrac - frac) >= 0.005f
+                            || !detailLine.equals(this.details)));
             this.dotColor = dotCol;
             this.primary = label;
             this.usedFrac = frac;
             this.details = detailLine;
-            invalidate();
+            if (changed) invalidate();
         }
 
         @Override
@@ -1324,6 +1530,11 @@ public final class CarnotLauncherActivity extends Activity {
             lblPaint.setColor(colSecondary);
             emPaint.setTextAlign(Paint.Align.CENTER);
             emPaint.setTextSize(23f * d);
+        }
+
+        void refreshTheme() {
+            lblPaint.setColor(colSecondary);
+            invalidate();
         }
 
         @Override
@@ -1617,21 +1828,26 @@ public final class CarnotLauncherActivity extends Activity {
         private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint specPaint = new Paint();
         private final RectF rf = new RectF();
-        private final int normalCol;
-        private final int pressedCol;
+        private int normalCol;
+        private int pressedCol;
         private final float radius;
         private boolean pressed = false;
 
         SurfaceDrawable(int normalCol, int pressedCol, int hairlineCol, int specCol, float radius) {
-            this.normalCol = normalCol;
-            this.pressedCol = pressedCol;
             this.radius = radius;
-            fillPaint.setColor(normalCol);
             strokePaint.setStyle(Paint.Style.STROKE);
             strokePaint.setStrokeWidth(1f);
-            strokePaint.setColor(hairlineCol);
             specPaint.setStrokeWidth(1f);
+            setColors(normalCol, pressedCol, hairlineCol, specCol);
+        }
+
+        void setColors(int normalCol, int pressedCol, int hairlineCol, int specCol) {
+            this.normalCol = normalCol;
+            this.pressedCol = pressedCol;
+            fillPaint.setColor(pressed ? pressedCol : normalCol);
+            strokePaint.setColor(hairlineCol);
             specPaint.setColor(specCol);
+            invalidateSelf();
         }
 
         @Override public boolean isStateful() { return normalCol != pressedCol; }
@@ -1678,6 +1894,11 @@ public final class CarnotLauncherActivity extends Activity {
             railPaint.setStrokeWidth(dp(2));
             railPaint.setStrokeCap(Paint.Cap.ROUND);
             knobPaint.setStyle(Paint.Style.FILL);
+        }
+
+        void refreshTheme() {
+            railPaint.setColor(colInk);
+            invalidate();
         }
 
         @Override

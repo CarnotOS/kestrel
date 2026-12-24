@@ -1,0 +1,426 @@
+{
+  "generated_utc": "2026-12-24T18:52:09Z",
+  "mode": "full",
+  "meta": {
+    "serial": "emulator-5554",
+    "uname": "Linux localhost 6.6.30-carnot-kestrel-4k+ #3 SMP PREEMPT Wed Dec 23 11:14:02 UTC 2026 aarch64 Toybox",
+    "fingerprint": "CarnotOS/carnot_treble_arm64_bvN/tdgsi_arm64_ab:15/BP1A.250405.007/eng.ekansh:userdebug/test-keys",
+    "mem_total_mib": 2472.65,
+    "mem_avail_base_mib": 1670.44,
+    "cpu_count": 4,
+    "screen_size": "1080x2220",
+    "screen_dpi": 440,
+    "memd_pid_init": "6577",
+    "orig_style": "warm:color:waves",
+    "orig_night": "yes"
+  },
+  "overall_passed": true,
+  "stages_passed": 6,
+  "stages_total": 6,
+  "gates_passed": 40,
+  "gates_total": 40,
+  "stages": {
+    "stage1": {
+      "passed": true,
+      "gates": [
+        {
+          "gate": "s1_zero_fg_crashes",
+          "passed": true,
+          "actual": "0",
+          "threshold": "== 0"
+        },
+        {
+          "gate": "s1_zero_anrs",
+          "passed": true,
+          "actual": "0",
+          "threshold": "== 0"
+        },
+        {
+          "gate": "s1_core_survival_100pct",
+          "passed": true,
+          "actual": "3/3 tiers",
+          "threshold": "100% tiers (Launcher+IME+memd PID)"
+        },
+        {
+          "gate": "s1_1.5GB_warm_survival",
+          "passed": true,
+          "actual": "7/7",
+          "threshold": ">= 5/7"
+        },
+        {
+          "gate": "s1_1.5GB_zram_ratio",
+          "passed": true,
+          "actual": "6.07x",
+          "threshold": ">= 4.0x"
+        },
+        {
+          "gate": "s1_1.5GB_psi_recovery",
+          "passed": true,
+          "actual": "0.0s",
+          "threshold": "<= 5.0s"
+        },
+        {
+          "gate": "s1_1.12GB_warm_survival",
+          "passed": true,
+          "actual": "7/7",
+          "threshold": ">= 4/7"
+        },
+        {
+          "gate": "s1_1.12GB_zram_ratio",
+          "passed": true,
+          "actual": "6.03x",
+          "threshold": ">= 4.0x"
+        },
+        {
+          "gate": "s1_1.12GB_psi_recovery",
+          "passed": true,
+          "actual": "0.0s",
+          "threshold": "<= 5.0s"
+        },
+        {
+          "gate": "s1_1.0GB_zram_ratio",
+          "passed": true,
+          "actual": "6.01x",
+          "threshold": ">= 4.0x"
+        },
+        {
+          "gate": "s1_1.0GB_psi_recovery",
+          "passed": true,
+          "actual": "0.0s",
+          "threshold": "<= 10.0s"
+        }
+      ],
+      "raw": {
+        "ran": true,
+        "tiers": [
+          {
+            "label": "1.5GB",
+            "launcher_alive": true,
+            "ime_alive": true,
+            "memd_pid_unchanged": true,
+            "carnot_warm_count": 7,
+            "carnot_total_count": 7,
+            "zram_orig_mib": 521.85,
+            "zram_mem_used_mib": 101.49,
+            "zram_raw_ratio": 6.07,
+            "zram_eff_ratio": 5.14,
+            "zram_recomp_avail": true,
+            "psi_recovery_sec": 0.01
+          },
+          {
+            "label": "1.12GB",
+            "launcher_alive": true,
+            "ime_alive": true,
+            "memd_pid_unchanged": true,
+            "carnot_warm_count": 7,
+            "carnot_total_count": 7,
+            "zram_orig_mib": 538.22,
+            "zram_mem_used_mib": 99.91,
+            "zram_raw_ratio": 6.03,
+            "zram_eff_ratio": 5.39,
+            "zram_recomp_avail": true,
+            "psi_recovery_sec": 0.01
+          },
+          {
+            "label": "1.0GB",
+            "launcher_alive": true,
+            "ime_alive": true,
+            "memd_pid_unchanged": true,
+            "carnot_warm_count": 7,
+            "carnot_total_count": 7,
+            "zram_orig_mib": 550.84,
+            "zram_mem_used_mib": 102.73,
+            "zram_raw_ratio": 6.01,
+            "zram_eff_ratio": 5.36,
+            "zram_recomp_avail": true,
+            "psi_recovery_sec": 0.01
+          }
+        ],
+        "fg_crashes": 0,
+        "anrs": 0
+      }
+    },
+    "stage2": {
+      "passed": true,
+      "gates": [
+        {
+          "gate": "s2_resume_p50",
+          "passed": true,
+          "actual": "32.0 ms",
+          "threshold": "<= 120 ms"
+        },
+        {
+          "gate": "s2_resume_p95",
+          "passed": true,
+          "actual": "65.2 ms",
+          "threshold": "<= 300 ms"
+        },
+        {
+          "gate": "s2_resume_p99",
+          "passed": true,
+          "actual": "68.0 ms",
+          "threshold": "<= 500 ms"
+        },
+        {
+          "gate": "s2_cold_relaunch_pct",
+          "passed": true,
+          "actual": "0.0%",
+          "threshold": "<= 10.0%"
+        },
+        {
+          "gate": "s2_jank_pct",
+          "passed": true,
+          "actual": "1.59% (126 frames, gfxinfo)",
+          "threshold": "<= 8.0% (>0 frames)"
+        },
+        {
+          "gate": "s2_frame_p99_ms",
+          "passed": true,
+          "actual": "18.0 ms (126 frames, gfxinfo)",
+          "threshold": "<= 45 ms (>0 frames)"
+        },
+        {
+          "gate": "s2_zero_stalls_crashes",
+          "passed": true,
+          "actual": "stalls=0, crashes=0",
+          "threshold": "0 stalls, 0 crashes"
+        }
+      ],
+      "raw": {
+        "ran": true,
+        "cold_relaunch_pct": 0.0,
+        "hwui_frames": 126,
+        "sf_frames": 0,
+        "total_frames": 126,
+        "janky_frames": 2,
+        "jank_pct": 1.59,
+        "frame_p99_ms": 18.0,
+        "frame_source": "gfxinfo",
+        "freezer_stalls": 0,
+        "crashes": 0,
+        "p50_ms": 32.0,
+        "p95_ms": 65.2,
+        "p99_ms": 68.0,
+        "cycles": 99
+      }
+    },
+    "stage3": {
+      "passed": true,
+      "gates": [
+        {
+          "gate": "s3_scroll_p99_ms",
+          "passed": true,
+          "actual": "24.0 ms (578 frames, gfxinfo)",
+          "threshold": "<= 50 ms (>0 frames)"
+        },
+        {
+          "gate": "s3_scroll_jank_pct",
+          "passed": true,
+          "actual": "0.35% (578 frames, gfxinfo)",
+          "threshold": "<= 10.0% (>0 frames)"
+        },
+        {
+          "gate": "s3_compute_sched_fg",
+          "passed": true,
+          "actual": "fg_boosted=5, fg_nice=-10",
+          "threshold": "fg_boosted>=2 & fg_nice<=-4"
+        },
+        {
+          "gate": "s3_compute_sched_bg",
+          "passed": true,
+          "actual": "throttled",
+          "threshold": "burner nice>=10 or bg_cores"
+        },
+        {
+          "gate": "s3_zero_core_oom_kills",
+          "passed": true,
+          "actual": "oom_kills=0, crashes=0",
+          "threshold": "0 oom_kills, 0 crashes"
+        }
+      ],
+      "raw": {
+        "ran": true,
+        "scroll_hwui_frames": 578,
+        "scroll_sf_frames": 0,
+        "scroll_total_frames": 578,
+        "scroll_jank_pct": 0.35,
+        "scroll_p99_ms": 24.0,
+        "frame_source": "gfxinfo",
+        "fg_boosted_threads": 5,
+        "fg_nice": -10,
+        "bg_throttled": true,
+        "core_oom_kills": 0,
+        "crashes": 0
+      }
+    },
+    "stage4": {
+      "passed": true,
+      "gates": [
+        {
+          "gate": "s4_ime_popup_p95",
+          "passed": true,
+          "actual": "30.0 ms",
+          "threshold": "<= 220 ms"
+        },
+        {
+          "gate": "s4_ime_popup_max",
+          "passed": true,
+          "actual": "30.0 ms",
+          "threshold": "<= 400 ms"
+        },
+        {
+          "gate": "s4_ime_pid_unchanged",
+          "passed": true,
+          "actual": "pid_unchanged=True, crashes=0",
+          "threshold": "unchanged & 0 crashes"
+        },
+        {
+          "gate": "s4_zero_dropped_taps",
+          "passed": true,
+          "actual": "0",
+          "threshold": "== 0"
+        },
+        {
+          "gate": "s4_ime_phys_dram",
+          "passed": true,
+          "actual": "active=11.01 MiB, hidden=10.98 MiB (PrivDirty=5.79 MiB)",
+          "threshold": "active<=16, hidden<=16 (PrivDirty<=8 MiB)"
+        }
+      ],
+      "raw": {
+        "ran": true,
+        "ime_pid_unchanged": true,
+        "dropped_taps": 0,
+        "ime_active_phys_mib": 11.01,
+        "ime_hidden_phys_mib": 10.98,
+        "ime_hidden_priv_dirty_mib": 5.79,
+        "crashes": 0,
+        "p50_ms": 20.0,
+        "p95_ms": 30.0,
+        "max_ms": 30.0
+      }
+    },
+    "stage5": {
+      "passed": true,
+      "gates": [
+        {
+          "gate": "s5_zero_crashes_bitmap_err",
+          "passed": true,
+          "actual": "crashes=0, bitmap_err=0",
+          "threshold": "0 crashes, 0 bitmap errors"
+        },
+        {
+          "gate": "s5_dirty_swap_leak_gate",
+          "passed": true,
+          "actual": "-0.17 MiB (16.22 -> 16.05; PSS +8.42)",
+          "threshold": "< +2.0 MiB (PrivDirty+SwapPss)"
+        },
+        {
+          "gate": "s5_native_leak_gate",
+          "passed": true,
+          "actual": "+0.12 MiB (12.14 -> 12.26)",
+          "threshold": "< +1.5 MiB"
+        },
+        {
+          "gate": "s5_dalvik_alloc_gate",
+          "passed": true,
+          "actual": "+0.00 MiB (2.16 -> 2.16)",
+          "threshold": "< +1.0 MiB"
+        },
+        {
+          "gate": "s5_local_binders_gate",
+          "passed": true,
+          "actual": "-1 (19 -> 18)",
+          "threshold": "<= +10 Local Binders"
+        },
+        {
+          "gate": "s5_view_count_clean",
+          "passed": true,
+          "actual": "views=32, roots=1",
+          "threshold": "1..36 views, 1 root"
+        },
+        {
+          "gate": "s5_launcher_0fps_idle",
+          "passed": true,
+          "actual": "0.00%",
+          "threshold": "< 0.5%"
+        }
+      ],
+      "raw": {
+        "ran": true,
+        "combos_tested": 40,
+        "launcher_dirty_swap_before_mib": 16.22,
+        "launcher_dirty_swap_after_mib": 16.05,
+        "launcher_total_pss_before_mib": 25.27,
+        "launcher_total_pss_after_mib": 33.69,
+        "launcher_native_before_mib": 12.14,
+        "launcher_native_after_mib": 12.26,
+        "launcher_dalvik_alloc_before_mib": 2.16,
+        "launcher_dalvik_alloc_after_mib": 2.16,
+        "local_binders_before": 19,
+        "local_binders_after": 18,
+        "views_after": 32,
+        "view_roots_after": 1,
+        "launcher_idle_cpu_pct": 0.0,
+        "crashes": 0,
+        "recycled_bitmap_errors": 0,
+        "dirty_swap_delta_mib": -0.17,
+        "pss_delta_mib": 8.42,
+        "native_delta_mib": 0.12,
+        "dalvik_alloc_delta_mib": 0.0,
+        "local_binders_delta": -1
+      }
+    },
+    "stage6": {
+      "passed": true,
+      "gates": [
+        {
+          "gate": "s6_memd_idle_cpu",
+          "passed": true,
+          "actual": "0.00%",
+          "threshold": "< 0.50%"
+        },
+        {
+          "gate": "s6_memd_pid_and_poll",
+          "passed": true,
+          "actual": "pid_unchanged=True, idle_poll_ms=15000",
+          "threshold": "unchanged & >= 15000 ms"
+        },
+        {
+          "gate": "s6_mem_avail_recovery",
+          "passed": true,
+          "actual": "97.0% (1619.9/1670.4 MiB)",
+          "threshold": ">= 95.0%"
+        },
+        {
+          "gate": "s6_zero_zombies",
+          "passed": true,
+          "actual": "0",
+          "threshold": "== 0"
+        },
+        {
+          "gate": "s6_zero_crashes_anrs_oops",
+          "passed": true,
+          "actual": "s6_crashes=0 (run_total=0), anrs=0, oops=0",
+          "threshold": "0 crashes, 0 ANRs, 0 oops"
+        }
+      ],
+      "raw": {
+        "ran": true,
+        "memd_idle_cpu_pct": 0.0,
+        "sys_idle_busy_pct": 2.72,
+        "memd_pid_unchanged": true,
+        "memd_idle_poll_ms": 15000,
+        "mem_avail_before_mib": 1670.44,
+        "mem_avail_after_mib": 1619.89,
+        "zombie_count": 0,
+        "stage6_crashes": 0,
+        "cumulative_crashes": 0,
+        "stage6_anrs": 0,
+        "total_anrs": 0,
+        "kernel_oops_count": 0,
+        "mem_recovery_pct": 97.0
+      }
+    }
+  }
+}

@@ -158,7 +158,8 @@ STOPPED_SVCS_FILE="${STATE_DIR}/carnot_10x_stopped_svcs.txt"
 
 # Verified safe non-critical background bloat packages ONLY.
 # NEVER includes com.android.settings, com.android.phone, com.android.systemui,
-# com.android.dialer, com.android.providers.*, com.google.android.gms, or org.carnot.*.
+# com.android.dialer, com.android.providers.*, com.android.webview, com.google.android.gms,
+# or org.carnot.*.
 SAFE_DISABLE_PKGS="
 com.android.federatedcompute.services
 com.android.ondevicepersonalization.services
@@ -193,6 +194,8 @@ is_protected_pkg() {
         com.android.systemui|\
         com.android.dialer|\
         com.android.providers.*|\
+        com.android.webview|\
+        com.google.android.webview|\
         com.google.android.gms|\
         com.google.android.gms.*|\
         com.android.vending|\
@@ -275,6 +278,8 @@ print_metrics() {
     echo "  Telemetry    : traced=$(getprop init.svc.traced) traced_probes=$(getprop init.svc.traced_probes) statsd=$(getprop init.svc.statsd) incidentd=$(getprop init.svc.incidentd) storaged=$(getprop init.svc.storaged)"
     echo "  Logcat/NNAPI : logcat_svcs=[${_logcat_running:-none}] nnapi_sample=[${_nn_running:-none}]"
     echo "  Props/AM     : persist.traced.enable=$(getprop persist.traced.enable) persist.logd.size=$(getprop persist.logd.size) max_cached_processes=$(device_config get activity_manager max_cached_processes 2>/dev/null || echo unset)"
+    _wv_cur="$(dumpsys webviewupdate 2>/dev/null | grep -m 1 'Current WebView package' | sed 's/^[[:space:]]*//')"
+    echo "  WebView      : ${_wv_cur:-unknown}"
     echo "  carnot-memd  : pid=${_memd_pid:-stopped} init.svc=$(getprop init.svc.carnot-memd)"
     _logg="$(logcat -g 2>/dev/null | tr '\n' ';' | sed 's/;*$//')"
     [ -n "$_logg" ] && echo "  logcat -g    : ${_logg}"
@@ -316,7 +321,7 @@ ORIG_FREEZER=${_orig_freezer}
 EOF
     fi
 
-    echo "[carnot-10x] 1/5 Shrinking logd rings to 64 KiB and stopping idle telemetry/tracing daemons..."
+    echo "[carnot-10x] 1/6 Shrinking logd rings to 64 KiB and stopping idle telemetry/tracing daemons..."
     if [ "$DRY_RUN" = "1" ]; then
         echo "  [dry-run] setprop persist.traced.enable 0"
         echo "  [dry-run] setprop persist.logd.size{,.main,.system,.events,.crash} 65536 && logcat -G 64K"
@@ -339,23 +344,45 @@ EOF
         stop_svc_if_running "$_svc"
     done
 
-    echo "[carnot-10x] 2/5 Applying ActivityManager cached-process cap (8), freezer, and Privacy Sandbox kill switches..."
+    echo "[carnot-10x] 2/6 Applying ActivityManager cached-process cap (24), freezer, and Privacy Sandbox kill switches..."
     if [ "$DRY_RUN" = "1" ]; then
         echo "  [dry-run] settings put global cached_apps_freezer enabled"
-        echo "  [dry-run] device_config put activity_manager max_cached_processes 8"
+        echo "  [dry-run] device_config put activity_manager max_cached_processes 24"
         echo "  [dry-run] device_config put activity_manager use_freezer true"
         echo "  [dry-run] device_config put adservices/on_device_personalization kill switches"
     else
         settings put global cached_apps_freezer enabled >/dev/null 2>&1 || true
         device_config put activity_manager use_freezer true >/dev/null 2>&1 || true
-        device_config put activity_manager max_cached_processes 8 >/dev/null 2>&1 || true
+        device_config put activity_manager max_cached_processes 24 >/dev/null 2>&1 || true
         device_config put activity_manager bg_auto_restrict_abusive_apps true >/dev/null 2>&1 || true
         device_config put adservices global_kill_switch true >/dev/null 2>&1 || true
         device_config put adservices adservice_system_service_enabled false >/dev/null 2>&1 || true
         device_config put on_device_personalization global_kill_switch true >/dev/null 2>&1 || true
     fi
 
-    echo "[carnot-10x] 3/5 Disabling verified non-critical replaced/bloat packages (preserving Settings, Dialer, Phone, SystemUI, Providers, microG)..."
+    echo "[carnot-10x] 3/6 Ensuring active WebView provider (com.android.webview) for WebView Browser and microG Sign-In..."
+    if pm path com.android.webview >/dev/null 2>&1; then
+        _wv_line="$(dumpsys webviewupdate 2>/dev/null | grep -m 1 'Current WebView package' || true)"
+        if [ "$DRY_RUN" = "1" ]; then
+            echo "  [dry-run] pm enable --user 0 com.android.webview && cmd webviewupdate set-webview-implementation com.android.webview (current: ${_wv_line:-unknown})"
+        else
+            pm enable --user 0 com.android.webview >/dev/null 2>&1 || true
+            if echo "$_wv_line" | grep -q 'com\.android\.webview'; then
+                echo "  [already active] ${_wv_line}"
+            else
+                _wv_res="$(cmd webviewupdate set-webview-implementation com.android.webview 2>&1 || true)"
+                echo "  [webview] ${_wv_res:-set com.android.webview}"
+                if ! dumpsys webviewupdate 2>/dev/null | grep -m 1 'Current WebView package' | grep -q 'com\.android\.webview'; then
+                    settings put global webview_provider com.android.webview >/dev/null 2>&1 || true
+                    cmd webviewupdate set-webview-implementation com.android.webview >/dev/null 2>&1 || true
+                fi
+            fi
+        fi
+    else
+        echo "  [note] com.android.webview not installed on this image"
+    fi
+
+    echo "[carnot-10x] 4/6 Disabling verified non-critical replaced/bloat packages (preserving Settings, Dialer, Phone, SystemUI, Providers, WebView, microG)..."
     for _pkg in $SAFE_DISABLE_PKGS; do
         if is_protected_pkg "$_pkg"; then
             echo "  [GUARD] Refusing to disable protected package: ${_pkg}" >&2
@@ -379,13 +406,13 @@ EOF
         fi
     done
 
-    echo "[carnot-10x] 4/5 Stopping idle neuralnetworks sample HALs..."
+    echo "[carnot-10x] 5/6 Stopping idle neuralnetworks sample HALs..."
     _nn_svcs="$(discover_running_svcs_by_regex '[^]]*neuralnetworks[^]]*sample[^]]*')"
     for _svc in $_nn_svcs $KNOWN_NNAPI_SAMPLE_SVCS; do
         stop_svc_if_running "$_svc"
     done
 
-    echo "[carnot-10x] 5/5 Restarting carnot-memd cleanly..."
+    echo "[carnot-10x] 6/6 Restarting carnot-memd cleanly..."
     if [ "$NO_RESTART_MEMD" = "1" ]; then
         echo "  [skipped] --no-restart-memd specified"
     elif [ "$DRY_RUN" = "1" ]; then

@@ -7,9 +7,9 @@ import android.content.IntentFilter;
 import android.content.res.Configuration;
 import android.database.ContentObserver;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.PixelFormat;
 import android.graphics.RectF;
 import android.inputmethodservice.InputMethodService;
 import android.os.Build;
@@ -21,27 +21,44 @@ import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
 import android.view.WindowInsets;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 
+import java.lang.ref.WeakReference;
 import java.util.Locale;
 
 /**
- * CarnotImeService (CarnotOS Kestrel v1.2):
- * Visual-first Single-View CPU-Canvas Keyboard (<= 24 KB APK) supporting all
+ * CarnotImeService (CarnotOS Kestrel v1.4):
+ * Visual-first Single-View CPU-Canvas Keyboard (<= 18 KB APK) supporting all
  * 8 CarnotOS themes (Dark/Light x Warm/Cool x Color/Mono via carnot_visual_style),
- * machined rounded keycaps, procedural vector control icons, spacebar swipe dots,
- * and built-in 40-emoji visual page with zero extra Views.
+ * RGB_565 surface format, machined rounded keycaps, procedural vector control icons,
+ * spacebar swipe dots, built-in 40-emoji visual page, and aggressive hidden-state
+ * buffer/view detachment on onWindowHidden / onFinishInputView / TRIM_MEMORY_UI_HIDDEN.
  */
 public final class CarnotImeService extends InputMethodService {
 
     private static final String KEY_STYLE = "carnot_visual_style";
     private static final String ACTION_THEME_CHANGED = "org.carnot.ACTION_THEME_CHANGED";
 
+    // 8 themes x 12 colors: tray, special, key, pressed, hairline, specular, lip, ink, secondary, accent, accentPressed, accentInk
+    private static final int[] THEMES = {
+        0xFF06070A, 0xFF101418, 0xFF181C20, 0xFF282C30, 0xFF282C30, 0xFF383C40, 0xFF000000, 0xFFF7F7F7, 0xFFA5A6A5, 0xFFFF5918, 0xFFD04410, 0xFFFFFFFF,
+        0xFFEFEBE7, 0xFFE5DFD7, 0xFFFFFFFF, 0xFFD6D3CE, 0xFFD6D3CE, 0xFFFFFFFF, 0xFFC6C3BE, 0xFF181818, 0xFF525552, 0xFFD94612, 0xFFA8330B, 0xFFFFFFFF,
+        0xFF000000, 0xFF141416, 0xFF202024, 0xFF2C2C32, 0xFF2C2C30, 0xFF3E3E44, 0xFF000000, 0xFFF5F5F5, 0xFFA1A1AA, 0xFFF5F5F5, 0xFFD4D4D8, 0xFF0A0A0C,
+        0xFFE8E4DC, 0xFFDDD8CE, 0xFFFFFEFA, 0xFFCCC7BC, 0xFFCCC7BC, 0xFFFFFFFF, 0xFFBEB8AC, 0xFF181818, 0xFF57534E, 0xFF181818, 0xFF3F3F46, 0xFFF4F1EA,
+        0xFF0B1020, 0xFF141E34, 0xFF202E4C, 0xFF2B3D63, 0xFF2A3B5E, 0xFF3C5280, 0xFF060914, 0xFFF1F5F9, 0xFF94A3B8, 0xFF2DD4BF, 0xFF14B8A6, 0xFF06201D,
+        0xFFE5EFEC, 0xFFD7E5E1, 0xFFFFFFFF, 0xFFC8DCD6, 0xFFC8DCD6, 0xFFFFFFFF, 0xFFB4CCC5, 0xFF0F172A, 0xFF475569, 0xFF0D9488, 0xFF0F766E, 0xFFFFFFFF,
+        0xFF121316, 0xFF1C1E23, 0xFF282B33, 0xFF343842, 0xFF323640, 0xFF454A57, 0xFF0A0B0D, 0xFFF1F5F9, 0xFF94A3B8, 0xFFE2E6EE, 0xFFCBD5E1, 0xFF121316,
+        0xFFE8ECF2, 0xFFDCE2EC, 0xFFFFFFFF, 0xFFCBD5E1, 0xFFCBD5E1, 0xFFFFFFFF, 0xFFB8C4D4, 0xFF0F172A, 0xFF475569, 0xFF0F172A, 0xFF334155, 0xFFFFFFFF
+    };
+
     private KeyboardCanvasView keyboardView;
-    private ContentObserver styleObserver;
+    private StyleObserver styleObserver;
     private boolean themeReceiverRegistered = false;
+    private int cachedNavBottomInset = 0;
 
     private final BroadcastReceiver themeReceiver = new BroadcastReceiver() {
         @Override
@@ -52,6 +69,24 @@ public final class CarnotImeService extends InputMethodService {
             }
         }
     };
+
+    private static final class StyleObserver extends ContentObserver {
+        private final WeakReference<CarnotImeService> ref;
+
+        StyleObserver(Handler h, CarnotImeService svc) {
+            super(h);
+            this.ref = new WeakReference<>(svc);
+        }
+
+        @Override
+        public void onChange(boolean selfChange) {
+            CarnotImeService svc = ref.get();
+            if (svc != null && svc.keyboardView != null) {
+                svc.keyboardView.refreshTheme();
+                svc.keyboardView.invalidate();
+            }
+        }
+    }
 
     @Override
     public void onCreate() {
@@ -64,34 +99,65 @@ public final class CarnotImeService extends InputMethodService {
         }
         themeReceiverRegistered = true;
         try {
-            styleObserver = new ContentObserver(new Handler(Looper.getMainLooper())) {
-                @Override
-                public void onChange(boolean selfChange) {
-                    if (keyboardView != null) {
-                        keyboardView.refreshTheme();
-                        keyboardView.invalidate();
-                    }
-                }
-            };
+            styleObserver = new StyleObserver(new Handler(Looper.getMainLooper()), this);
             getContentResolver().registerContentObserver(
                     Settings.System.getUriFor(KEY_STYLE), false, styleObserver);
         } catch (Throwable ignored) {}
     }
 
+    private void configureWindowFormat() {
+        try {
+            if (getWindow() != null) {
+                Window w = getWindow().getWindow();
+                if (w != null) w.setFormat(PixelFormat.RGB_565);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    @Override
+    public boolean onEvaluateFullscreenMode() {
+        return false;
+    }
+
     @Override
     public View onCreateInputView() {
+        configureWindowFormat();
         keyboardView = new KeyboardCanvasView(this);
         return keyboardView;
+    }
+
+    private void ensureInputViewAttached() {
+        configureWindowFormat();
+        if (keyboardView == null) {
+            keyboardView = new KeyboardCanvasView(this);
+            setInputView(keyboardView);
+        }
+    }
+
+    private void detachInputViewIfHidden() {
+        if (keyboardView != null) {
+            keyboardView.releaseTransientResources();
+            keyboardView.setOnApplyWindowInsetsListener(null);
+            if (keyboardView.getParent() instanceof ViewGroup) {
+                ((ViewGroup) keyboardView.getParent()).removeView(keyboardView);
+            }
+            keyboardView = null;
+        }
+    }
+
+    @Override
+    public void onWindowShown() {
+        super.onWindowShown();
+        ensureInputViewAttached();
     }
 
     @Override
     public void onStartInputView(EditorInfo info, boolean restarting) {
         super.onStartInputView(info, restarting);
-        if (keyboardView != null) {
-            keyboardView.refreshTheme();
-            keyboardView.updateAutoCap(info);
-            keyboardView.invalidate();
-        }
+        ensureInputViewAttached();
+        keyboardView.refreshTheme();
+        keyboardView.updateAutoCap(info);
+        keyboardView.invalidate();
     }
 
     @Override
@@ -108,25 +174,27 @@ public final class CarnotImeService extends InputMethodService {
         super.onFinishInputView(finishingInput);
         if (keyboardView != null) {
             keyboardView.resetInteractionState();
+            if (finishingInput && !isInputViewShown()) {
+                detachInputViewIfHidden();
+            }
         }
     }
 
     @Override
     public void onWindowHidden() {
         super.onWindowHidden();
-        if (keyboardView != null) {
-            keyboardView.releaseTransientResources();
-        }
+        detachInputViewIfHidden();
     }
 
     @Override
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
-        if (keyboardView == null) return;
-        if (level >= TRIM_MEMORY_UI_HIDDEN || (!isInputViewShown() && level >= TRIM_MEMORY_RUNNING_LOW)) {
-            keyboardView.releaseTransientResources();
-        } else if (level >= TRIM_MEMORY_RUNNING_CRITICAL) {
-            keyboardView.resetInteractionState();
+        if (level >= TRIM_MEMORY_UI_HIDDEN || !isInputViewShown()) {
+            if (!isInputViewShown()) {
+                detachInputViewIfHidden();
+            } else if (keyboardView != null) {
+                keyboardView.releaseTransientResources();
+            }
         }
     }
 
@@ -140,10 +208,7 @@ public final class CarnotImeService extends InputMethodService {
             try { getContentResolver().unregisterContentObserver(styleObserver); } catch (Throwable ignored) {}
             styleObserver = null;
         }
-        if (keyboardView != null) {
-            keyboardView.releaseTransientResources();
-            keyboardView = null;
-        }
+        detachInputViewIfHidden();
         super.onDestroy();
     }
 
@@ -262,12 +327,15 @@ public final class CarnotImeService extends InputMethodService {
             super(ctx);
             refreshTheme();
 
-            navBottomInset = (int) (44 * getResources().getDisplayMetrics().density + 0.5f);
+            navBottomInset = (cachedNavBottomInset > 0)
+                    ? cachedNavBottomInset
+                    : (int) (44 * getResources().getDisplayMetrics().density + 0.5f);
             setOnApplyWindowInsetsListener((v, insets) -> {
                 if (Build.VERSION.SDK_INT >= 30) {
                     int b = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
-                    if (b > 0) {
+                    if (b > 0 && b != navBottomInset) {
                         navBottomInset = b;
+                        cachedNavBottomInset = b;
                         requestLayout();
                         invalidate();
                     }
@@ -288,55 +356,10 @@ public final class CarnotImeService extends InputMethodService {
             boolean cool = p.length > 0 && "cool".equals(p[0]);
             boolean mono = p.length > 1 && "mono".equals(p[1]);
 
-            if (!cool && !mono && dark) {
-                // A1 Obsidian Coral
-                colTray = 0xFF06070A; colSpecial = 0xFF101418; colKey = 0xFF181C20;
-                colPressed = 0xFF282C30; colHairline = 0xFF282C30; colSpecular = 0xFF383C40; colLip = 0xFF000000;
-                colInk = 0xFFF7F7F7; colSecondary = 0xFFA5A6A5;
-                colAccent = 0xFFFF5918; colAccentPressed = 0xFFD04410; colAccentInk = 0xFFFFFFFF;
-            } else if (!cool && !mono) {
-                // A2 Warm Paper
-                colTray = 0xFFEFEBE7; colSpecial = 0xFFE5DFD7; colKey = 0xFFFFFFFF;
-                colPressed = 0xFFD6D3CE; colHairline = 0xFFD6D3CE; colSpecular = 0xFFFFFFFF; colLip = 0xFFC6C3BE;
-                colInk = 0xFF181818; colSecondary = 0xFF525552;
-                colAccent = 0xFFD94612; colAccentPressed = 0xFFA8330B; colAccentInk = 0xFFFFFFFF;
-            } else if (!cool && dark) {
-                // A3 Carbon Monolith
-                colTray = 0xFF000000; colSpecial = 0xFF141416; colKey = 0xFF202024;
-                colPressed = 0xFF2C2C32; colHairline = 0xFF2C2C30; colSpecular = 0xFF3E3E44; colLip = 0xFF000000;
-                colInk = 0xFFF5F5F5; colSecondary = 0xFFA1A1AA;
-                colAccent = 0xFFF5F5F5; colAccentPressed = 0xFFD4D4D8; colAccentInk = 0xFF0A0A0C;
-            } else if (!cool) {
-                // A4 E-Ink Paper
-                colTray = 0xFFE8E4DC; colSpecial = 0xFFDDD8CE; colKey = 0xFFFFFEFA;
-                colPressed = 0xFFCCC7BC; colHairline = 0xFFCCC7BC; colSpecular = 0xFFFFFFFF; colLip = 0xFFBEB8AC;
-                colInk = 0xFF181818; colSecondary = 0xFF57534E;
-                colAccent = 0xFF181818; colAccentPressed = 0xFF3F3F46; colAccentInk = 0xFFF4F1EA;
-            } else if (!mono && dark) {
-                // B1 Midnight Silk
-                colTray = 0xFF0B1020; colSpecial = 0xFF141E34; colKey = 0xFF202E4C;
-                colPressed = 0xFF2B3D63; colHairline = 0xFF2A3B5E; colSpecular = 0xFF3C5280; colLip = 0xFF060914;
-                colInk = 0xFFF1F5F9; colSecondary = 0xFF94A3B8;
-                colAccent = 0xFF2DD4BF; colAccentPressed = 0xFF14B8A6; colAccentInk = 0xFF06201D;
-            } else if (!mono) {
-                // B2 Cloud Mint
-                colTray = 0xFFE5EFEC; colSpecial = 0xFFD7E5E1; colKey = 0xFFFFFFFF;
-                colPressed = 0xFFC8DCD6; colHairline = 0xFFC8DCD6; colSpecular = 0xFFFFFFFF; colLip = 0xFFB4CCC5;
-                colInk = 0xFF0F172A; colSecondary = 0xFF475569;
-                colAccent = 0xFF0D9488; colAccentPressed = 0xFF0F766E; colAccentInk = 0xFFFFFFFF;
-            } else if (dark) {
-                // B3 Graphite Studio
-                colTray = 0xFF121316; colSpecial = 0xFF1C1E23; colKey = 0xFF282B33;
-                colPressed = 0xFF343842; colHairline = 0xFF323640; colSpecular = 0xFF454A57; colLip = 0xFF0A0B0D;
-                colInk = 0xFFF1F5F9; colSecondary = 0xFF94A3B8;
-                colAccent = 0xFFE2E6EE; colAccentPressed = 0xFFCBD5E1; colAccentInk = 0xFF121316;
-            } else {
-                // B4 Chalk Studio
-                colTray = 0xFFE8ECF2; colSpecial = 0xFFDCE2EC; colKey = 0xFFFFFFFF;
-                colPressed = 0xFFCBD5E1; colHairline = 0xFFCBD5E1; colSpecular = 0xFFFFFFFF; colLip = 0xFFB8C4D4;
-                colInk = 0xFF0F172A; colSecondary = 0xFF475569;
-                colAccent = 0xFF0F172A; colAccentPressed = 0xFF334155; colAccentInk = 0xFFFFFFFF;
-            }
+            int o = ((cool ? 4 : 0) + (mono ? 2 : 0) + (dark ? 0 : 1)) * 12;
+            colTray = THEMES[o]; colSpecial = THEMES[o + 1]; colKey = THEMES[o + 2]; colPressed = THEMES[o + 3];
+            colHairline = THEMES[o + 4]; colSpecular = THEMES[o + 5]; colLip = THEMES[o + 6]; colInk = THEMES[o + 7];
+            colSecondary = THEMES[o + 8]; colAccent = THEMES[o + 9]; colAccentPressed = THEMES[o + 10]; colAccentInk = THEMES[o + 11];
             if (bgPaint != null) applyPaintColors();
         }
 
@@ -387,6 +410,7 @@ public final class CarnotImeService extends InputMethodService {
         void releaseTransientResources() {
             resetInteractionState();
             handler.removeCallbacksAndMessages(null);
+            iconPath.rewind();
             shifted = false;
             capsLock = false;
             mode = 0;

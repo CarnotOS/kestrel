@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- CarnotOS Kestrel: Default Android System WebView provider overlay.
+     Ensures AOSP com.android.webview is availableByDefault="true" on vanilla and
+     microG GSIs so WebViewUpdateService always binds an active WebView provider at
+     boot and apps (WebView Browser, microG Sign-In) never hit MissingWebViewPackageException. -->
+<webviewproviders>
+    <webviewprovider
+        description="Android WebView"
+        packageName="com.android.webview"
+        availableByDefault="true" />
+</webviewproviders>
