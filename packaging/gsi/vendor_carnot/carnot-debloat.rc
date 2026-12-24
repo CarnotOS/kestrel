@@ -1,0 +1,45 @@
+# CarnotOS Kestrel - PID 1 Init 10x Telemetry, Tracing & Idle Sample HAL Diet
+# Installed to /system_ext/etc/init/carnot-debloat.rc via Soong prebuilt_etc.
+#
+# Gated by ro.carnot.trim_telemetry=true so CTS/debug builds can opt out cleanly.
+# Keeps logd alive for crash diagnostics while shrinking ring buffers from 4x2 MiB
+# (8 MiB) down to 64 KiB each, and halts always-on telemetry/tracing daemons and
+# sample NNAPI HALs that burn idle DRAM and CPU.
+
+on boot && property:ro.carnot.trim_telemetry=true
+    # Disable Perfetto tracing before system_server spawns TracingMuxer threads
+    setprop persist.traced.enable 0
+    # Shrink logd ring buffers to 64 KiB (keeps logd alive for debugging)
+    setprop persist.logd.size 65536
+    setprop persist.logd.size.main 65536
+    setprop persist.logd.size.system 65536
+    setprop persist.logd.size.events 65536
+    setprop persist.logd.size.crash 65536
+
+on property:sys.boot_completed=1 && property:ro.carnot.trim_telemetry=true
+    # Re-assert low-RAM logd ring size and Perfetto off after persist props load
+    setprop persist.traced.enable 0
+    setprop persist.logd.size 65536
+    setprop persist.logd.size.main 65536
+    setprop persist.logd.size.system 65536
+    setprop persist.logd.size.events 65536
+    setprop persist.logd.size.crash 65536
+
+    # Stop always-on telemetry and tracing daemons (~18 MiB PhysDRAM + idle CPU saved)
+    stop traced
+    stop traced_probes
+    stop statsd
+    stop incidentd
+    stop storaged
+
+    # Stop sample NNAPI HALs if present on vendor partition (~12.6 MiB saved)
+    stop neuralnetworks_hal_service_aidl_sample_all
+    stop neuralnetworks_hal_service_aidl_sample_limited
+    stop neuralnetworks_hal_service_shim_sample
+    stop vendor.neuralnetworks-hal-service-sample-all
+    stop vendor.neuralnetworks-hal-service-sample-limited
+    stop vendor.neuralnetworks-hal-service-sample-quant
+    stop vendor.neuralnetworks-hal-service-sample-float-fast
+    stop vendor.neuralnetworks-hal-service-sample-float-slow
+    stop vendor.neuralnetworks-hal-service-sample-minimal
+    stop android.hardware.neuralnetworks-shim-service-sample

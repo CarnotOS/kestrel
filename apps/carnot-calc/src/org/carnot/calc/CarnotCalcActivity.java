@@ -71,6 +71,7 @@ public final class CarnotCalcActivity extends Activity {
     private String lastResult = "";
     private boolean justEvaluated = false;
     private boolean sciVisible = true;
+    private boolean resumed = false;
 
     private TextView historyView, exprView, previewView, sciToggleBtn;
     private HorizontalScrollView exprScroll;
@@ -341,7 +342,22 @@ public final class CarnotCalcActivity extends Activity {
         super.onResume();
         if (!currentStyleSig().equals(appliedSig)) {
             recreate();
+            return;
         }
+        resumed = true;
+        updateDisplay(null, false);
+    }
+
+    @Override
+    protected void onPause() {
+        resumed = false;
+        super.onPause();
+    }
+
+    @Override
+    protected void onStop() {
+        releaseHiddenMemory(false);
+        super.onStop();
     }
 
     @Override
@@ -357,7 +373,16 @@ public final class CarnotCalcActivity extends Activity {
     @Override
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
-        if (level >= TRIM_MEMORY_BACKGROUND) {
+        if (level >= TRIM_MEMORY_UI_HIDDEN) {
+            releaseHiddenMemory(level >= TRIM_MEMORY_BACKGROUND);
+        }
+    }
+
+    private void releaseHiddenMemory(boolean dropHistory) {
+        if (!resumed && previewView != null) {
+            previewView.setText("");
+        }
+        if (dropHistory) {
             lastHistory = "";
             lastResult = "";
             if (historyView != null) historyView.setText("");

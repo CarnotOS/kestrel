@@ -1,14 +1,31 @@
-# CarnotOS 0.7 "Kestrel" - Shared ARM64 Android Kernel Config Fragment (Reference)
+# CarnotOS 1.4 "Kestrel" - GKI 6.6 KMI-Compatible ARM64 Kernel Fragment (Default)
+# Target: Android Common Kernel android15-6.6 (GKI 6.6 + Ranchu/Goldfish Emulator 37)
 #
-# Target-specific fragments (preferred for automated builds):
-#   - kernel/configs/carnot_arm64_6.6_emu.fragment   : Android 15 (android15-6.6) GKI + Emulator 37 bootable
-#   - kernel/configs/carnot_arm64_6.12_scx.fragment  : Android 16 (android16-6.12+) + Linux sched_ext
+# Profile fragments in kernel/configs/:
+#   - carnot_arm64.fragment          : 100% GKI 6.6 KMI-compatible default (matches 6.6_emu)
+#   - carnot_arm64_6.6_emu.fragment  : Bootable Android 15 (android15-6.6) GKI + Emulator 37
+#   - carnot_arm64_nokmi.fragment    : Production non-KMI 10x strip (HZ_100, no DEBUG_FS/FTRACE/KASAN)
+#   - carnot_arm64_6.12_scx.fragment : Android 16 / Linux 6.12+ with SCHED_CLASS_EXT eBPF scheduler
 #
-# This combined reference fragment mirrors the 6.12+ CarnotOS Kestrel baseline
-# while keeping CONFIG_SCHED_CLASS_EXT, MGLRU, ZRAM multi-comp, Dynamic CMA,
-# EROFS/F2FS, PSI, and uclamp enabled cleanly.
+# Preserves gki_defconfig KMI-sensitive layout flags (MODVERSIONS, CFI_CLANG,
+# SHADOW_CALL_STACK, DEBUG_FS, SCHED_DEBUG, DEBUG_INFO_BTF, ARM64_4K_PAGES, HZ_250)
+# so prebuilt goldfish_*.ko / virtio_*.ko / system_heap.ko modules load cleanly.
 
-# --- 1. Memory Physics: MGLRU, Multi-Tier ZRAM & Dynamic CMA ---
+# --- 1. Build Identity & GKI Module Loading Compatibility ---
+CONFIG_LOCALVERSION="-carnot-kestrel-4k"
+# CONFIG_LOCALVERSION_AUTO is not set
+CONFIG_MODVERSIONS=y
+CONFIG_MODULE_UNLOAD=y
+# CONFIG_MODULE_SIG_FORCE is not set
+# CONFIG_TRIM_UNUSED_KSYMS is not set
+# CONFIG_WERROR is not set
+CONFIG_IKCONFIG=y
+CONFIG_IKCONFIG_PROC=y
+CONFIG_LTO_NONE=y
+# CONFIG_LTO_CLANG_FULL is not set
+# CONFIG_LTO_CLANG_THIN is not set
+
+# --- 2. Memory Physics: MGLRU & Built-in Multi-Tier ZRAM (LZ4 -> ZSTD) ---
 CONFIG_LRU_GEN=y
 CONFIG_LRU_GEN_ENABLED=y
 # CONFIG_LRU_GEN_STATS is not set
@@ -17,8 +34,6 @@ CONFIG_ZSMALLOC=y
 CONFIG_ZRAM=y
 CONFIG_ZRAM_DEF_COMP_LZ4=y
 CONFIG_ZRAM_DEF_COMP="lz4"
-CONFIG_ZRAM_BACKEND_LZ4=y
-CONFIG_ZRAM_BACKEND_ZSTD=y
 CONFIG_ZRAM_MULTI_COMP=y
 CONFIG_ZRAM_WRITEBACK=y
 CONFIG_ZRAM_MEMORY_TRACKING=y
@@ -28,21 +43,14 @@ CONFIG_ZSTD_COMPRESS=y
 CONFIG_ZSTD_DECOMPRESS=y
 CONFIG_COMPACTION=y
 CONFIG_MIGRATION=y
-CONFIG_MEMORY_ISOLATION=y
 CONFIG_CMA=y
 CONFIG_DMA_CMA=y
-CONFIG_CMA_AREAS=7
 CONFIG_DMABUF_HEAPS=y
-CONFIG_DMABUF_HEAPS_SYSTEM=y
-CONFIG_DMABUF_HEAPS_CMA=y
-# CONFIG_CMA_DEBUG is not set
-# CONFIG_CMA_DEBUGFS is not set
-# CONFIG_CMA_SYSFS is not set
+# Leave DMABUF_HEAPS_SYSTEM unset so vendor system_heap.ko loads cleanly
 # CONFIG_TRANSPARENT_HUGEPAGE is not set
 # CONFIG_KSM is not set
 
-# --- 2. Linux 6.12+ sched_ext, Event-Driven PSI & Cgroup v2 Isolation ---
-CONFIG_SCHED_CLASS_EXT=y
+# --- 3. Event-Driven PSI, Cgroup v2 & Interactive Uclamp ---
 CONFIG_PSI=y
 # CONFIG_PSI_DEFAULT_DISABLED is not set
 CONFIG_CGROUPS=y
@@ -56,13 +64,10 @@ CONFIG_CGROUP_BPF=y
 CONFIG_UCLAMP_TASK=y
 CONFIG_UCLAMP_TASK_GROUP=y
 CONFIG_UCLAMP_BUCKETS_COUNT=20
-CONFIG_PID_NS=y
 
-# --- 3. Compressed Read-Only & Flash-Friendly Filesystems ---
+# --- 4. Compressed Read-Only & Flash-Friendly Filesystems ---
 CONFIG_EROFS_FS=y
 CONFIG_EROFS_FS_ZIP=y
-CONFIG_EROFS_FS_ZIP_LZ4=y
-CONFIG_EROFS_FS_ZIP_LZ4HC=y
 CONFIG_F2FS_FS=y
 CONFIG_F2FS_FS_COMPRESSION=y
 CONFIG_F2FS_FS_LZ4=y
@@ -70,26 +75,10 @@ CONFIG_F2FS_FS_ZSTD=y
 CONFIG_IOSCHED_BFQ=y
 CONFIG_BFQ_GROUP_IOSCHED=y
 
-# --- 4. ThinLTO & Stripped Kernel Footprint (BTF Retained for sched_ext) ---
-CONFIG_LTO_CLANG_THIN=y
-CONFIG_CC_OPTIMIZE_FOR_SIZE=y
-CONFIG_SLUB=y
-CONFIG_DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT=y
-CONFIG_DEBUG_INFO_BTF=y
-CONFIG_DEBUG_INFO_COMPRESSED_ZSTD=y
-# CONFIG_DEBUG_KMEMLEAK is not set
-# CONFIG_SLUB_DEBUG is not set
-# CONFIG_PAGE_OWNER is not set
-# CONFIG_SCHED_DEBUG is not set
-# CONFIG_PROVE_LOCKING is not set
-# CONFIG_DEBUG_FS is not set
-
-# --- 5. eBPF, Binder Tracepoints & Minimal Observability ---
+# --- 5. eBPF & BTF for Android 15 bpfloader ---
 CONFIG_BPF=y
 CONFIG_BPF_SYSCALL=y
 CONFIG_BPF_JIT=y
 CONFIG_BPF_JIT_ALWAYS_ON=y
-CONFIG_BPF_EVENTS=y
+CONFIG_DEBUG_INFO_BTF=y
 CONFIG_FTRACE=y
-CONFIG_FUNCTION_TRACER=y
-CONFIG_DYNAMIC_FTRACE=y

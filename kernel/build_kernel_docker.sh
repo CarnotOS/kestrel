@@ -3,10 +3,12 @@
 #
 # Profiles:
 #   KERNEL_PROFILE=6.6-emu  (default) - Bootable Android 15 (android15-6.6) GKI + Emulator 37
-#   KERNEL_PROFILE=6.12-scx           - Android 16 / Linux 6.12+ with CONFIG_SCHED_CLASS_EXT=y
+#   KERNEL_PROFILE=nokmi              - Production non-KMI 10x strip (HZ_100, no DEBUG_FS/FTRACE/KASAN)
+#   KERNEL_PROFILE=6.12-scx           - Android 16 / Linux 6.12+ with SCHED_CLASS_EXT eBPF scheduler
 #
 # Usage:
 #   ./kernel/build_kernel_docker.sh
+#   KERNEL_PROFILE=nokmi ./kernel/build_kernel_docker.sh
 #   KERNEL_PROFILE=6.12-scx ./kernel/build_kernel_docker.sh
 set -euo pipefail
 
@@ -21,13 +23,18 @@ case "${KERNEL_PROFILE}" in
         FRAGMENT_REL="configs/carnot_arm64_6.6_emu.fragment"
         SRC_DIR="${SCRIPT_DIR}/src/common-6.6"
         ;;
+    nokmi)
+        KERNEL_BRANCH="${KERNEL_BRANCH:-android15-6.6}"
+        FRAGMENT_REL="configs/carnot_arm64_nokmi.fragment"
+        SRC_DIR="${SCRIPT_DIR}/src/common-6.6"
+        ;;
     6.12-scx)
         KERNEL_BRANCH="${KERNEL_BRANCH:-android16-6.12}"
         FRAGMENT_REL="configs/carnot_arm64_6.12_scx.fragment"
         SRC_DIR="${SCRIPT_DIR}/src/common-6.12"
         ;;
     *)
-        echo "[carnot-kernel] ERROR: unsupported KERNEL_PROFILE=${KERNEL_PROFILE} (use 6.6-emu or 6.12-scx)" >&2
+        echo "[carnot-kernel] ERROR: unsupported KERNEL_PROFILE=${KERNEL_PROFILE} (use 6.6-emu, nokmi, or 6.12-scx)" >&2
         exit 1
         ;;
 esac

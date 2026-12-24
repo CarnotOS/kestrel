@@ -1,0 +1,110 @@
+# CarnotOS 1.4 "Kestrel" - Production Device Non-KMI 10x ARM64 Kernel Strip Fragment
+# Target: Real non-KMI Android 15 (6.6) & Android 16 (6.12+) budget smartphone kernels
+#         where kernel Image and all device modules are compiled from the same tree.
+#
+# WARNING: Do NOT use for Android Emulator 6.6.30 with prebuilt stock ramdisk.img/vendor.img
+#          (use kernel/configs/carnot_arm64_6.6_emu.fragment or carnot_arm64.fragment instead
+#          to preserve GKI 6.6 KMI symbol CRCs for prebuilt goldfish_*.ko / virtio_*.ko).
+#
+# Expected Gains vs GKI gki_defconfig:
+#   - -60 to -120 MiB kernel RAM (strips KASAN_HW_TAGS, DEBUG_FS, FTRACE buffers, SLUB_DEBUG)
+#   - -60% arch_timer interrupts (HZ_100 + NO_HZ_IDLE vs HZ_250)
+#   - +50 to +150 MiB effective ZRAM headroom via wear-capped ZRAM_WRITEBACK
+
+# --- 1. Build Identity & Footprint Optimization ---
+CONFIG_LOCALVERSION="-carnot-kestrel-nokmi"
+# CONFIG_LOCALVERSION_AUTO is not set
+# CONFIG_WERROR is not set
+CONFIG_LTO_CLANG_THIN=y
+CONFIG_CC_OPTIMIZE_FOR_SIZE=y
+CONFIG_SLUB=y
+CONFIG_IKCONFIG=y
+CONFIG_IKCONFIG_PROC=y
+
+# --- 2. 10x Kernel RAM & Timer IRQ Strip (Non-KMI Production Devices) ---
+CONFIG_HZ_100=y
+# CONFIG_HZ_250 is not set
+# CONFIG_HZ_300 is not set
+# CONFIG_HZ_1000 is not set
+CONFIG_NO_HZ_IDLE=y
+CONFIG_NO_HZ_COMMON=y
+# CONFIG_KASAN is not set
+# CONFIG_KASAN_HW_TAGS is not set
+# CONFIG_KASAN_SW_TAGS is not set
+# CONFIG_KASAN_GENERIC is not set
+# CONFIG_DEBUG_FS is not set
+# CONFIG_FTRACE is not set
+# CONFIG_FUNCTION_TRACER is not set
+# CONFIG_TRACING is not set
+# CONFIG_SLUB_DEBUG is not set
+# CONFIG_SCHED_DEBUG is not set
+# CONFIG_CMA_DEBUG is not set
+# CONFIG_CMA_DEBUGFS is not set
+# CONFIG_CMA_SYSFS is not set
+# CONFIG_PAGE_OWNER is not set
+# CONFIG_DEBUG_KMEMLEAK is not set
+# CONFIG_PROVE_LOCKING is not set
+# CONFIG_LOCKDEP is not set
+# CONFIG_DEBUG_INFO is not set
+# CONFIG_TRANSPARENT_HUGEPAGE is not set
+# CONFIG_KSM is not set
+
+# --- 3. Memory Physics: MGLRU, Multi-Tier ZRAM (LZ4 -> ZSTD + Writeback) & Dynamic CMA ---
+CONFIG_LRU_GEN=y
+CONFIG_LRU_GEN_ENABLED=y
+# CONFIG_LRU_GEN_STATS is not set
+CONFIG_SWAP=y
+CONFIG_ZSMALLOC=y
+CONFIG_ZRAM=y
+CONFIG_ZRAM_DEF_COMP_LZ4=y
+CONFIG_ZRAM_DEF_COMP="lz4"
+CONFIG_ZRAM_MULTI_COMP=y
+CONFIG_ZRAM_WRITEBACK=y
+CONFIG_ZRAM_MEMORY_TRACKING=y
+CONFIG_CRYPTO_LZ4=y
+CONFIG_CRYPTO_ZSTD=y
+CONFIG_ZSTD_COMPRESS=y
+CONFIG_ZSTD_DECOMPRESS=y
+CONFIG_COMPACTION=y
+CONFIG_MIGRATION=y
+CONFIG_MEMORY_ISOLATION=y
+CONFIG_CMA=y
+CONFIG_DMA_CMA=y
+CONFIG_CMA_AREAS=7
+CONFIG_DMABUF_HEAPS=y
+CONFIG_DMABUF_HEAPS_SYSTEM=y
+CONFIG_DMABUF_HEAPS_CMA=y
+
+# --- 4. Event-Driven PSI, Cgroup v2 & Interactive Uclamp ---
+CONFIG_PSI=y
+# CONFIG_PSI_DEFAULT_DISABLED is not set
+CONFIG_CGROUPS=y
+CONFIG_CGROUP_FREEZER=y
+CONFIG_MEMCG=y
+CONFIG_BLK_CGROUP=y
+CONFIG_CGROUP_CPUACCT=y
+CONFIG_CGROUP_SCHED=y
+CONFIG_FAIR_GROUP_SCHED=y
+CONFIG_CGROUP_BPF=y
+CONFIG_UCLAMP_TASK=y
+CONFIG_UCLAMP_TASK_GROUP=y
+CONFIG_UCLAMP_BUCKETS_COUNT=20
+CONFIG_PID_NS=y
+
+# --- 5. Compressed Read-Only & Flash-Friendly Filesystems ---
+CONFIG_EROFS_FS=y
+CONFIG_EROFS_FS_ZIP=y
+CONFIG_EROFS_FS_ZIP_LZ4=y
+CONFIG_EROFS_FS_ZIP_LZ4HC=y
+CONFIG_F2FS_FS=y
+CONFIG_F2FS_FS_COMPRESSION=y
+CONFIG_F2FS_FS_LZ4=y
+CONFIG_F2FS_FS_ZSTD=y
+CONFIG_IOSCHED_BFQ=y
+CONFIG_BFQ_GROUP_IOSCHED=y
+
+# --- 6. eBPF Core (No Ftrace Ring-Buffer Overhead) ---
+CONFIG_BPF=y
+CONFIG_BPF_SYSCALL=y
+CONFIG_BPF_JIT=y
+CONFIG_BPF_JIT_ALWAYS_ON=y

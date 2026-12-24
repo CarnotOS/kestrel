@@ -22,7 +22,7 @@ service carnot-memd /system_ext/bin/carnot-memd --gms-compliant --compute-sched 
     class late_start
     user root
     group root system readproc
-    capabilities SYS_NICE SYS_PTRACE
+    capabilities SYS_NICE SYS_PTRACE SYS_RESOURCE
     oom_score_adjust -1000
     priority 10
     writepid /dev/cpuset/system-background/tasks

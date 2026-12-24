@@ -146,6 +146,7 @@ public final class CarnotSettingsActivity extends Activity
     private String appliedSig = "";
 
     private int currentPage = PAGE_HUB;
+    private boolean resumed = false;
     private boolean memdExpanded = false;
     private boolean themeRxRegistered = false;
     private int cachedAppCount = -1;
@@ -354,12 +355,25 @@ public final class CarnotSettingsActivity extends Activity
     protected void onResume() {
         super.onResume();
         if (!currentStyleSig().equals(appliedSig)) { recreate(); return; }
+        resumed = true;
         showPage(currentPage);
     }
 
     @Override
+    protected void onPause() {
+        resumed = false;
+        super.onPause();
+    }
+
+    @Override
+    protected void onStop() {
+        releaseHiddenMemory();
+        super.onStop();
+    }
+
+    @Override
     protected void onDestroy() {
-        dismissDialog();
+        releaseHiddenMemory();
         if (themeRxRegistered) {
             themeRxRegistered = false;
             try { unregisterReceiver(themeRx); } catch (Throwable ignored) {}
@@ -370,12 +384,32 @@ public final class CarnotSettingsActivity extends Activity
     @Override
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
-        if (level >= TRIM_MEMORY_UI_HIDDEN) {
-            dismissDialog();
-            if (currentPage != PAGE_APPS) {
-                allApps.clear();
-                visApps.clear();
+        if (level >= TRIM_MEMORY_UI_HIDDEN && !resumed) {
+            releaseHiddenMemory();
+        }
+    }
+
+    private void releaseHiddenMemory() {
+        dismissDialog();
+        clearAppCache();
+        if (scrollBody != null) {
+            for (int i = 0; i < scrollBody.getChildCount(); i++) {
+                View child = scrollBody.getChildAt(i);
+                if (child instanceof CanvasSliderView) {
+                    ((CanvasSliderView) child).releaseCanvas();
+                }
             }
+            scrollBody.removeAllViews();
+        }
+        boostBtn = null;
+        memdDetailTv = null;
+    }
+
+    private void clearAppCache() {
+        if (!allApps.isEmpty() || !visApps.isEmpty()) {
+            allApps.clear();
+            visApps.clear();
+            if (appAdapter != null) appAdapter.notifyDataSetChanged();
         }
     }
 
@@ -405,6 +439,7 @@ public final class CarnotSettingsActivity extends Activity
             return;
         }
         appsPane.setVisibility(View.GONE);
+        clearAppCache();
         scrollView.setVisibility(View.VISIBLE);
         scrollBody.removeAllViews();
         scrollView.scrollTo(0, 0);
@@ -1288,23 +1323,38 @@ public final class CarnotSettingsActivity extends Activity
         private final int streamType; // -1 = brightness, else AudioManager.STREAM_*
         private int pct;
         private int lastBucket = -1;
-        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF tr = new RectF();
-        private final RectF fr = new RectF();
-        private final Path clip = new Path();
+        private Paint p;
+        private RectF tr, fr;
+        private Path clip;
 
         CanvasSliderView(Context ctx, String label, int initialPct, int streamType) {
             super(ctx);
             this.label = label;
             this.pct = Math.max(0, Math.min(100, initialPct));
             this.streamType = streamType;
+        }
+
+        void releaseCanvas() {
+            p = null;
+            tr = null;
+            fr = null;
+            clip = null;
+        }
+
+        private void ensureCanvas() {
+            if (p != null) return;
+            p = new Paint(Paint.ANTI_ALIAS_FLAG);
             p.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            tr = new RectF();
+            fr = new RectF();
+            clip = new Path();
         }
 
         @Override
         protected void onDraw(Canvas c) {
             int w = getWidth(), h = getHeight();
             if (w <= 0 || h <= 0) return;
+            ensureCanvas();
             float rad = h * 0.5f;
             tr.set(1f, 1f, w - 1f, h - 1f);
             p.setStyle(Paint.Style.FILL);

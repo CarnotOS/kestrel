@@ -52,7 +52,16 @@ prebuilt_etc {
     system_ext_specific: true,
 }
 
-// Bare-metal OLED Home Shell (replaces heavy stock Launcher3QuickStep)
+// PID 1 init 10x telemetry, tracing, and logd ring-buffer diet
+// Installed to /system_ext/etc/init/carnot-debloat.rc
+prebuilt_etc {
+    name: "carnot-debloat.rc",
+    src: "carnot-debloat.rc",
+    sub_dir: "init",
+    system_ext_specific: true,
+}
+
+// Bare-metal OLED Home Shell (replaces heavy stock Launcher3QuickStep & QuickSearchBox)
 android_app_import {
     name: "CarnotLauncher",
     apk: "prebuilts/apps/CarnotLauncher/CarnotLauncher.apk",
@@ -63,6 +72,7 @@ android_app_import {
         "Launcher2",
         "Launcher3",
         "Launcher3QuickStep",
+        "QuickSearchBox",
     ],
     dex_preopt: {
         enabled: true,
@@ -96,7 +106,7 @@ android_app_import {
     },
 }
 
-// Bare-metal OLED Clock / Stopwatch / Timer (replaces DeskClock)
+// Bare-metal OLED Clock / Stopwatch / Timer (replaces DeskClock & idle stock Calendar)
 android_app_import {
     name: "CarnotClock",
     apk: "prebuilts/apps/CarnotClock/CarnotClock.apk",
@@ -104,6 +114,7 @@ android_app_import {
     default_dev_cert: true,
     overrides: [
         "DeskClock",
+        "Calendar",
     ],
     dex_preopt: {
         enabled: true,
@@ -140,13 +151,17 @@ android_app_import {
 }
 
 // Bare-metal visual-first Settings Hub.
-// Intentionally does not override stock Settings so Advanced System fallback
-// (com.android.settings/.Settings) stays accessible for SIM/VPN/TrebleDroid pages.
+// Intentionally does NOT override stock Settings so Advanced System fallback
+// (com.android.settings/.Settings) stays accessible for SIM/VPN/TrebleDroid pages
+// and CTS/microG compliance. Safely overrides non-essential DeviceDiagnostics.
 android_app_import {
     name: "CarnotSettings",
     apk: "prebuilts/apps/CarnotSettings/CarnotSettings.apk",
     system_ext_specific: true,
     certificate: "platform",
+    overrides: [
+        "DeviceDiagnostics",
+    ],
     dex_preopt: {
         enabled: true,
     },

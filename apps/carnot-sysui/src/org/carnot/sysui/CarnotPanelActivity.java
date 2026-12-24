@@ -581,9 +581,16 @@ public final class CarnotPanelActivity extends Activity
     }
 
     @Override
+    protected void onStop() {
+        releaseHiddenMemory();
+        super.onStop();
+    }
+
+    @Override
     protected void onDestroy() {
         handler.removeCallbacksAndMessages(null);
         CarnotNotificationListener.setObserver(null);
+        releaseHiddenMemory();
         if (themeRxRegistered) {
             themeRxRegistered = false;
             try { unregisterReceiver(themeRx); } catch (Throwable ignored) {}
@@ -595,11 +602,19 @@ public final class CarnotPanelActivity extends Activity
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
         if (level >= TRIM_MEMORY_UI_HIDDEN) {
-            timeFmt = null;
-            dateFmt = null;
-            if (!resumed) {
-                handler.removeMessages(MSG_TICK);
-                if (!notifs.isEmpty()) { notifs.clear(); if (adapter != null) adapter.notifyDataSetChanged(); }
+            releaseHiddenMemory();
+        }
+    }
+
+    private void releaseHiddenMemory() {
+        timeFmt = null;
+        dateFmt = null;
+        if (!resumed) {
+            handler.removeMessages(MSG_TICK);
+            if (brightnessSlider != null) brightnessSlider.releaseCanvas();
+            if (!notifs.isEmpty()) {
+                notifs.clear();
+                if (adapter != null) adapter.notifyDataSetChanged();
             }
         }
     }
@@ -938,21 +953,33 @@ public final class CarnotPanelActivity extends Activity
 
     /** Full-width interactive Canvas brightness pill slider adapting to all 8 themes. */
     private final class BrightnessSliderView extends View {
-        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF tr = new RectF();
-        private final RectF fr = new RectF();
-        private final Path clip = new Path();
+        private Paint p;
+        private RectF tr, fr;
+        private Path clip;
         private int lastBucket = -1;
 
         BrightnessSliderView(Context ctx) {
             super(ctx);
-            p.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        }
+
+        void releaseCanvas() {
+            p = null;
+            tr = null;
+            fr = null;
+            clip = null;
         }
 
         @Override
         protected void onDraw(Canvas c) {
             int w = getWidth(), h = getHeight();
             if (w <= 0 || h <= 0) return;
+            if (p == null) {
+                p = new Paint(Paint.ANTI_ALIAS_FLAG);
+                p.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+                tr = new RectF();
+                fr = new RectF();
+                clip = new Path();
+            }
             float rad = h * 0.5f;
             tr.set(1f, 1f, w - 1f, h - 1f);
             p.setStyle(Paint.Style.FILL);

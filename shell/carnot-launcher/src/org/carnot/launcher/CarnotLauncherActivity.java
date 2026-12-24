@@ -27,6 +27,7 @@ import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
+import android.graphics.drawable.AdaptiveIconDrawable;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.BatteryManager;
@@ -38,6 +39,7 @@ import android.os.Message;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.text.Editable;
+import android.text.TextPaint;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.LruCache;
@@ -55,7 +57,6 @@ import android.widget.BaseAdapter;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.GridView;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -68,14 +69,16 @@ import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /**
- * CarnotLauncherActivity (CarnotOS Kestrel v1.2):
- * 8-theme visual-first Home Shell with 0-FPS 64K-style procedural Canvas art
- * (Waves, Isotherm, Horizon, Dots, Clean), true zero-RAM monochrome icon mode,
- * 72x72 bounded app icon cache (< 700 KB), ergonomic 4-tile bottom dock,
- * live BroadcastReceiver app updates, and <= 34 KB signed APK.
+ * CarnotLauncherActivity (CarnotOS Kestrel v1.4):
+ * Ultra-lean 8-theme visual-first Home Shell (~28 total Views, <= 34 KiB APK).
+ * Single-View Canvas AppTileView grid cells + single-View DockBarView + single-View
+ * StatusPillView + 0-FPS 64K procedural CarnotArtView backdrop + 64x64 bounded icon
+ * cache (< 450 KiB max, RGB_565 for opaque icons) with aggressive onStop/onTrimMemory
+ * bitmap recycling and Shader/Path release.
  */
 public final class CarnotLauncherActivity extends Activity {
 
@@ -90,8 +93,8 @@ public final class CarnotLauncherActivity extends Activity {
     };
     private static final int MSG_TICK = 1;
     private static final int MSG_RELOAD = 2;
-    private static final int ICON_PX = 72;
-    private static final int MAX_CACHED_ICONS = 32; // <= 32 * 20.7 KB = 663 KB max
+    private static final int ICON_PX = 64;
+    private static final int MAX_CACHED_ICONS = 28; // <= 28 * 8-16 KiB = < 450 KiB max
 
     private static final class AppEntry {
         final String label;
@@ -117,23 +120,19 @@ public final class CarnotLauncherActivity extends Activity {
     private String artMode = "waves";
     private String themeName = "Obsidian Coral";
 
-    private int colBg;
-    private int colS1;
-    private int colS2;
-    private int colPressed;
-    private int colHairline;
-    private int colSpecular;
-    private int colInk;
-    private int colSecondary;
-    private int colAccent;
-    private int colAccentInk;
-    private int colOk;
-    private int colSky;
-    private int colAmber;
-    private int colRose;
+    private int colBg, colS1, colS2, colPressed, colHairline, colSpecular;
+    private int colInk, colSecondary, colAccent, colAccentInk, colOk, colSky, colAmber, colRose;
     private final int[] colArt = new int[3];
     private ColorMatrixColorFilter monoFilter;
     private Paint monoLayerPaint;
+
+    // Shared Paints for single-View Canvas tiles (zero per-cell Paint/Drawable allocations)
+    private final Paint tileFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint tileStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint tileSpecPaint = new Paint();
+    private final Paint tileBmpPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final Paint tileEmojiPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final TextPaint tileLabelPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
 
     private final List<AppEntry> allApps = new ArrayList<>();
     private final List<AppEntry> visibleApps = new ArrayList<>();
@@ -163,7 +162,7 @@ public final class CarnotLauncherActivity extends Activity {
             if (Intent.ACTION_PACKAGE_ADDED.equals(act)
                     || Intent.ACTION_PACKAGE_REMOVED.equals(act)
                     || Intent.ACTION_PACKAGE_CHANGED.equals(act)) {
-                iconCache.evictAll();
+                recycleIconCache();
                 handler.removeMessages(MSG_RELOAD);
                 handler.sendEmptyMessageDelayed(MSG_RELOAD, 120);
             }
@@ -178,25 +177,21 @@ public final class CarnotLauncherActivity extends Activity {
     };
 
     private ContentObserver styleObserver;
-
     private SimpleDateFormat timeFmt;
     private SimpleDateFormat dateFmt;
+
+    private CarnotArtView artView;
     private TextView clockView;
     private TextView dateView;
     private TextView battPill;
-    private DotView statusDot;
-    private TextView statusLabel;
-    private TextView statusChevron;
-    private LinearLayout statusDetailsBox;
-    private MemoryBarView memBarView;
-    private TextView statusDetailsText;
+    private StatusPillView statusPill;
     private EditText filterInput;
     private TextView clearSearchBtn;
-    private LinearLayout dockRow;
+    private GridView gridView;
     private AppGridAdapter adapter;
     private AlertDialog activeDialog;
+
     private boolean resumed = false;
-    private boolean statusExpanded = false;
     private boolean pkgReceiverRegistered = false;
     private boolean themeReceiverRegistered = false;
     private String lastDiagSummary = "";
@@ -208,13 +203,14 @@ public final class CarnotLauncherActivity extends Activity {
         getWindow().setFormat(PixelFormat.RGB_565);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
         initTheme();
+        initSharedTilePaints();
         loadPins();
 
         FrameLayout frame = new FrameLayout(this);
         frame.setBackgroundColor(colBg);
 
-        // 0-FPS 64K-style procedural Canvas art backdrop (draws once, 0% idle CPU)
-        CarnotArtView artView = new CarnotArtView(this);
+        // 0-FPS 64K-style procedural Canvas art backdrop
+        artView = new CarnotArtView(this);
         frame.addView(artView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -222,17 +218,20 @@ public final class CarnotLauncherActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setFocusableInTouchMode(true);
         final int padH = dp(18);
-        root.setPadding(padH, dp(36), padH, dp(16));
+        root.setPadding(padH, dp(36), padH, dp(14));
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             if (Build.VERSION.SDK_INT >= 30) {
                 int top = insets.getInsets(WindowInsets.Type.statusBars()).top;
                 int bot = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
-                v.setPadding(padH, Math.max(dp(14), top + dp(10)), padH, Math.max(dp(12), bot + dp(8)));
+                v.setPadding(padH, Math.max(dp(14), top + dp(10)), padH, Math.max(dp(10), bot + dp(6)));
             }
             return insets;
         });
 
-        // 1. Clean Airy Header: Light tabular clock + date on left, battery + Style + Controls on right
+        int s1Glass = withAlpha(colS1, 0xE6);
+        int s2Glass = withAlpha(colS2, 0xEE);
+
+        // 1. Clean Airy Header (flat row without extra rightCluster wrapper)
         LinearLayout headerRow = new LinearLayout(this);
         headerRow.setOrientation(LinearLayout.HORIZONTAL);
         headerRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -258,13 +257,6 @@ public final class CarnotLauncherActivity extends Activity {
         headerRow.addView(clockCol, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
 
-        LinearLayout rightCluster = new LinearLayout(this);
-        rightCluster.setOrientation(LinearLayout.HORIZONTAL);
-        rightCluster.setGravity(Gravity.CENTER_VERTICAL);
-
-        int s1Glass = withAlpha(colS1, 0xE6);
-        int s2Glass = withAlpha(colS2, 0xEE);
-
         battPill = new TextView(this);
         battPill.setTextColor(colInk);
         battPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
@@ -273,7 +265,7 @@ public final class CarnotLauncherActivity extends Activity {
         battPill.setPadding(dp(9), dp(7), dp(9), dp(7));
         battPill.setBackground(new SurfaceDrawable(s1Glass, colPressed, colHairline, colSpecular, dp(18)));
         applyMonoLayer(battPill);
-        rightCluster.addView(battPill);
+        headerRow.addView(battPill);
 
         TextView styleBtn = new TextView(this);
         styleBtn.setText("\uD83C\uDFA8");
@@ -286,7 +278,7 @@ public final class CarnotLauncherActivity extends Activity {
         styleBtn.setOnClickListener(v -> showStylePicker());
         LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(dp(40), dp(40));
         sbLp.leftMargin = dp(6);
-        rightCluster.addView(styleBtn, sbLp);
+        headerRow.addView(styleBtn, sbLp);
 
         SlidersButton panelBtn = new SlidersButton(this);
         panelBtn.setContentDescription("Controls");
@@ -295,80 +287,19 @@ public final class CarnotLauncherActivity extends Activity {
         panelBtn.setOnClickListener(v -> openQuickPanel());
         LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(dp(40), dp(40));
         pbLp.leftMargin = dp(6);
-        rightCluster.addView(panelBtn, pbLp);
+        headerRow.addView(panelBtn, pbLp);
 
-        headerRow.addView(rightCluster);
         LinearLayout.LayoutParams hrLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         hrLp.bottomMargin = dp(14);
         root.addView(headerRow, hrLp);
 
-        // 2. Calm Visual Status Pill (tap for visual bar, long-press for raw carnot-memd diagnostics)
-        LinearLayout statusCard = new LinearLayout(this);
-        statusCard.setOrientation(LinearLayout.VERTICAL);
-        statusCard.setBackground(new SurfaceDrawable(s1Glass, colPressed, colHairline, colSpecular, dp(18)));
-        statusCard.setPadding(dp(14), dp(10), dp(14), dp(10));
-        attachPressFeedback(statusCard);
-        statusCard.setOnClickListener(v -> {
-            statusExpanded = !statusExpanded;
-            statusDetailsBox.setVisibility(statusExpanded ? View.VISIBLE : View.GONE);
-            statusChevron.setText(statusExpanded ? "\u25B4" : "\u25BE");
-            updateHeaderAndStatus();
-        });
-        statusCard.setOnLongClickListener(v -> {
-            showDiagnosticsDialog();
-            return true;
-        });
-
-        LinearLayout statusTop = new LinearLayout(this);
-        statusTop.setOrientation(LinearLayout.HORIZONTAL);
-        statusTop.setGravity(Gravity.CENTER_VERTICAL);
-
-        statusDot = new DotView(this);
-        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(8), dp(8));
-        dotLp.rightMargin = dp(8);
-        statusTop.addView(statusDot, dotLp);
-
-        statusLabel = new TextView(this);
-        statusLabel.setTextColor(colInk);
-        statusLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        statusLabel.setFontFeatureSettings("tnum");
-        applyMonoLayer(statusLabel);
-        statusTop.addView(statusLabel, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
-
-        statusChevron = new TextView(this);
-        statusChevron.setText("\u25BE");
-        statusChevron.setTextColor(colSecondary);
-        statusChevron.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        statusTop.addView(statusChevron);
-        statusCard.addView(statusTop);
-
-        statusDetailsBox = new LinearLayout(this);
-        statusDetailsBox.setOrientation(LinearLayout.VERTICAL);
-        statusDetailsBox.setVisibility(View.GONE);
-        LinearLayout.LayoutParams sdLp = new LinearLayout.LayoutParams(
+        // 2. Single-View Canvas Calm Status Pill (1 View replacing 8 nested Views!)
+        statusPill = new StatusPillView(this);
+        LinearLayout.LayoutParams spCardLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        sdLp.topMargin = dp(8);
-
-        memBarView = new MemoryBarView(this);
-        statusDetailsBox.addView(memBarView, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(6)));
-
-        statusDetailsText = new TextView(this);
-        statusDetailsText.setTextColor(colSecondary);
-        statusDetailsText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        statusDetailsText.setFontFeatureSettings("tnum");
-        LinearLayout.LayoutParams sdtLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        sdtLp.topMargin = dp(6);
-        statusDetailsBox.addView(statusDetailsText, sdtLp);
-        statusCard.addView(statusDetailsBox, sdLp);
-
-        LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        scLp.bottomMargin = dp(12);
-        root.addView(statusCard, scLp);
+        spCardLp.bottomMargin = dp(12);
+        root.addView(statusPill, spCardLp);
 
         // 3. Friendly Rounded Search Pill
         LinearLayout searchPill = new LinearLayout(this);
@@ -402,17 +333,17 @@ public final class CarnotLauncherActivity extends Activity {
         spLp.bottomMargin = dp(12);
         root.addView(searchPill, spLp);
 
-        // 4. 4-Column Visual App Icon Grid
-        GridView gridView = new GridView(this);
+        // 4. 4-Column Visual App Icon Grid (1 single-View AppTileView per cell = 4x fewer Views!)
+        gridView = new GridView(this);
         gridView.setNumColumns(4);
         gridView.setHorizontalSpacing(dp(6));
-        gridView.setVerticalSpacing(dp(12));
+        gridView.setVerticalSpacing(dp(10));
         gridView.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
         gridView.setSelector(android.R.color.transparent);
         gridView.setCacheColorHint(Color.TRANSPARENT);
         gridView.setVerticalScrollBarEnabled(false);
         gridView.setClipToPadding(false);
-        gridView.setPadding(0, dp(4), 0, dp(10));
+        gridView.setPadding(0, dp(4), 0, dp(8));
         adapter = new AppGridAdapter();
         gridView.setAdapter(adapter);
         gridView.setOnItemClickListener((parent, view, pos, id) -> {
@@ -432,19 +363,9 @@ public final class CarnotLauncherActivity extends Activity {
         root.addView(gridView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
 
-        // 5. Subtle 1 px Hairline Divider + Ergonomic 4-Tile Bottom Visual Dock
-        View divider = new View(this);
-        divider.setBackgroundColor(colHairline);
-        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 1);
-        divLp.topMargin = dp(4);
-        divLp.bottomMargin = dp(10);
-        root.addView(divider, divLp);
-
-        dockRow = new LinearLayout(this);
-        dockRow.setOrientation(LinearLayout.HORIZONTAL);
-        dockRow.setGravity(Gravity.CENTER);
-        root.addView(dockRow, new LinearLayout.LayoutParams(
+        // 5. Single-View Canvas Bottom Visual Dock (1 View replacing 14 Views!)
+        DockBarView dockBar = new DockBarView(this);
+        root.addView(dockBar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         filterInput.addTextChangedListener(new TextWatcher() {
@@ -462,8 +383,20 @@ public final class CarnotLauncherActivity extends Activity {
         setContentView(frame);
         applySystemBarAppearance();
         loadApps();
-
         registerReceivers();
+    }
+
+    private void initSharedTilePaints() {
+        float d = getResources().getDisplayMetrics().density;
+        tileStrokePaint.setStyle(Paint.Style.STROKE);
+        tileStrokePaint.setStrokeWidth(1f);
+        tileSpecPaint.setStrokeWidth(1f);
+        tileSpecPaint.setColor(colSpecular);
+        tileBmpPaint.setColorFilter(monoMode ? monoFilter : null);
+        tileEmojiPaint.setTextAlign(Paint.Align.CENTER);
+        tileEmojiPaint.setTextSize(25f * d);
+        tileLabelPaint.setTextAlign(Paint.Align.CENTER);
+        tileLabelPaint.setTextSize(12f * d);
     }
 
     private void registerReceivers() {
@@ -527,6 +460,22 @@ public final class CarnotLauncherActivity extends Activity {
         }
     }
 
+    private static final String[] THEME_NAMES = {
+        "Obsidian Coral", "Warm Paper", "Carbon Monolith", "E-Ink Paper",
+        "Midnight Silk", "Cloud Mint", "Graphite Studio", "Chalk Studio"
+    };
+    // Columns: bg, s1, s2, pressed, hairline, specular, ink, secondary, accent, accentInk, ok, sky, amber, rose, art0, art1, art2
+    private static final int[][] THEMES = {
+        {0xFF06070A, 0xFF101418, 0xFF181C20, 0xFF282C30, 0xFF282C30, 0xFF383C40, 0xFFF7F7F7, 0xFFA5A6A5, 0xFFFF5918, 0xFFFFFFFF, 0xFF31D77B, 0xFF42B6FF, 0xFFFFBE31, 0xFFFF4942, 0xFFFF5918, 0xFF31D77B, 0xFF42B6FF},
+        {0xFFF7F3EC, 0xFFEFEBE7, 0xFFFFFFFF, 0xFFE5DFD7, 0xFFD6D3CE, 0xFFFFFFFF, 0xFF181818, 0xFF525552, 0xFFD94612, 0xFFFFFFFF, 0xFF0F8A47, 0xFF0869AD, 0xFF945500, 0xFFC62821, 0xFFF59E0B, 0xFFFB7185, 0xFF38BDF8},
+        {0xFF000000, 0xFF141416, 0xFF202024, 0xFF2C2C32, 0xFF2C2C30, 0xFF3E3E44, 0xFFF5F5F5, 0xFFA1A1AA, 0xFFF5F5F5, 0xFF0A0A0C, 0xFFFF5918, 0xFFA1A1AA, 0xFFD4D4D8, 0xFFA1A1AA, 0xFFFFFFFF, 0xFFA1A1AA, 0xFF52525B},
+        {0xFFF4F1EA, 0xFFE8E4DC, 0xFFFFFEFA, 0xFFDDD8CE, 0xFFCCC7BC, 0xFFFFFFFF, 0xFF181818, 0xFF57534E, 0xFF181818, 0xFFF4F1EA, 0xFF181818, 0xFF57534E, 0xFF57534E, 0xFF57534E, 0xFF181818, 0xFF71717A, 0xFFA1A1AA},
+        {0xFF0B1020, 0xFF141E34, 0xFF202E4C, 0xFF2B3D63, 0xFF2A3B5E, 0xFF3C5280, 0xFFF1F5F9, 0xFF94A3B8, 0xFF2DD4BF, 0xFF06201D, 0xFF34D399, 0xFF38BDF8, 0xFF818CF8, 0xFFFB7185, 0xFF38BDF8, 0xFF2DD4BF, 0xFF818CF8},
+        {0xFFF3F7F6, 0xFFE5EFEC, 0xFFFFFFFF, 0xFFD7E5E1, 0xFFC8DCD6, 0xFFFFFFFF, 0xFF0F172A, 0xFF475569, 0xFF0D9488, 0xFFFFFFFF, 0xFF059669, 0xFF0284C7, 0xFF7C3AED, 0xFFE11D48, 0xFF14B8A6, 0xFF38BDF8, 0xFFA78BFA},
+        {0xFF121316, 0xFF1C1E23, 0xFF282B33, 0xFF343842, 0xFF323640, 0xFF454A57, 0xFFF1F5F9, 0xFF94A3B8, 0xFFE2E6EE, 0xFF121316, 0xFFCBD5E1, 0xFF94A3B8, 0xFFCBD5E1, 0xFF94A3B8, 0xFFE2E8F0, 0xFF94A3B8, 0xFF475569},
+        {0xFFF2F4F7, 0xFFE8ECF2, 0xFFFFFFFF, 0xFFDCE2EC, 0xFFCBD5E1, 0xFFFFFFFF, 0xFF0F172A, 0xFF475569, 0xFF0F172A, 0xFFFFFFFF, 0xFF334155, 0xFF475569, 0xFF475569, 0xFF475569, 0xFF0F172A, 0xFF64748B, 0xFF94A3B8}
+    };
+
     private void initTheme() {
         int night = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         darkMode = (night != Configuration.UI_MODE_NIGHT_NO);
@@ -546,79 +495,14 @@ public final class CarnotLauncherActivity extends Activity {
             monoLayerPaint = null;
         }
 
-        if (!coolTone && !monoMode && darkMode) {
-            // A1 Obsidian Coral
-            themeName = "Obsidian Coral";
-            colBg = 0xFF06070A; colS1 = 0xFF101418; colS2 = 0xFF181C20;
-            colPressed = 0xFF282C30; colHairline = 0xFF282C30; colSpecular = 0xFF383C40;
-            colInk = 0xFFF7F7F7; colSecondary = 0xFFA5A6A5;
-            colAccent = 0xFFFF5918; colAccentInk = 0xFFFFFFFF; colOk = 0xFF31D77B;
-            colSky = 0xFF42B6FF; colAmber = 0xFFFFBE31; colRose = 0xFFFF4942;
-            colArt[0] = 0xFFFF5918; colArt[1] = 0xFF31D77B; colArt[2] = 0xFF42B6FF;
-        } else if (!coolTone && !monoMode) {
-            // A2 Warm Paper
-            themeName = "Warm Paper";
-            colBg = 0xFFF7F3EC; colS1 = 0xFFEFEBE7; colS2 = 0xFFFFFFFF;
-            colPressed = 0xFFE5DFD7; colHairline = 0xFFD6D3CE; colSpecular = 0xFFFFFFFF;
-            colInk = 0xFF181818; colSecondary = 0xFF525552;
-            colAccent = 0xFFD94612; colAccentInk = 0xFFFFFFFF; colOk = 0xFF0F8A47;
-            colSky = 0xFF0869AD; colAmber = 0xFF945500; colRose = 0xFFC62821;
-            colArt[0] = 0xFFF59E0B; colArt[1] = 0xFFFB7185; colArt[2] = 0xFF38BDF8;
-        } else if (!coolTone && darkMode) {
-            // A3 Carbon Monolith
-            themeName = "Carbon Monolith";
-            colBg = 0xFF000000; colS1 = 0xFF141416; colS2 = 0xFF202024;
-            colPressed = 0xFF2C2C32; colHairline = 0xFF2C2C30; colSpecular = 0xFF3E3E44;
-            colInk = 0xFFF5F5F5; colSecondary = 0xFFA1A1AA;
-            colAccent = 0xFFF5F5F5; colAccentInk = 0xFF0A0A0C; colOk = 0xFFFF5918;
-            colSky = 0xFFA1A1AA; colAmber = 0xFFD4D4D8; colRose = 0xFFA1A1AA;
-            colArt[0] = 0xFFFFFFFF; colArt[1] = 0xFFA1A1AA; colArt[2] = 0xFF52525B;
-        } else if (!coolTone) {
-            // A4 E-Ink Paper
-            themeName = "E-Ink Paper";
-            colBg = 0xFFF4F1EA; colS1 = 0xFFE8E4DC; colS2 = 0xFFFFFEFA;
-            colPressed = 0xFFDDD8CE; colHairline = 0xFFCCC7BC; colSpecular = 0xFFFFFFFF;
-            colInk = 0xFF181818; colSecondary = 0xFF57534E;
-            colAccent = 0xFF181818; colAccentInk = 0xFFF4F1EA; colOk = 0xFF181818;
-            colSky = 0xFF57534E; colAmber = 0xFF57534E; colRose = 0xFF57534E;
-            colArt[0] = 0xFF181818; colArt[1] = 0xFF71717A; colArt[2] = 0xFFA1A1AA;
-        } else if (!monoMode && darkMode) {
-            // B1 Midnight Silk
-            themeName = "Midnight Silk";
-            colBg = 0xFF0B1020; colS1 = 0xFF141E34; colS2 = 0xFF202E4C;
-            colPressed = 0xFF2B3D63; colHairline = 0xFF2A3B5E; colSpecular = 0xFF3C5280;
-            colInk = 0xFFF1F5F9; colSecondary = 0xFF94A3B8;
-            colAccent = 0xFF2DD4BF; colAccentInk = 0xFF06201D; colOk = 0xFF34D399;
-            colSky = 0xFF38BDF8; colAmber = 0xFF818CF8; colRose = 0xFFFB7185;
-            colArt[0] = 0xFF38BDF8; colArt[1] = 0xFF2DD4BF; colArt[2] = 0xFF818CF8;
-        } else if (!monoMode) {
-            // B2 Cloud Mint
-            themeName = "Cloud Mint";
-            colBg = 0xFFF3F7F6; colS1 = 0xFFE5EFEC; colS2 = 0xFFFFFFFF;
-            colPressed = 0xFFD7E5E1; colHairline = 0xFFC8DCD6; colSpecular = 0xFFFFFFFF;
-            colInk = 0xFF0F172A; colSecondary = 0xFF475569;
-            colAccent = 0xFF0D9488; colAccentInk = 0xFFFFFFFF; colOk = 0xFF059669;
-            colSky = 0xFF0284C7; colAmber = 0xFF7C3AED; colRose = 0xFFE11D48;
-            colArt[0] = 0xFF14B8A6; colArt[1] = 0xFF38BDF8; colArt[2] = 0xFFA78BFA;
-        } else if (darkMode) {
-            // B3 Graphite Studio
-            themeName = "Graphite Studio";
-            colBg = 0xFF121316; colS1 = 0xFF1C1E23; colS2 = 0xFF282B33;
-            colPressed = 0xFF343842; colHairline = 0xFF323640; colSpecular = 0xFF454A57;
-            colInk = 0xFFF1F5F9; colSecondary = 0xFF94A3B8;
-            colAccent = 0xFFE2E6EE; colAccentInk = 0xFF121316; colOk = 0xFFCBD5E1;
-            colSky = 0xFF94A3B8; colAmber = 0xFFCBD5E1; colRose = 0xFF94A3B8;
-            colArt[0] = 0xFFE2E8F0; colArt[1] = 0xFF94A3B8; colArt[2] = 0xFF475569;
-        } else {
-            // B4 Chalk Studio
-            themeName = "Chalk Studio";
-            colBg = 0xFFF2F4F7; colS1 = 0xFFE8ECF2; colS2 = 0xFFFFFFFF;
-            colPressed = 0xFFDCE2EC; colHairline = 0xFFCBD5E1; colSpecular = 0xFFFFFFFF;
-            colInk = 0xFF0F172A; colSecondary = 0xFF475569;
-            colAccent = 0xFF0F172A; colAccentInk = 0xFFFFFFFF; colOk = 0xFF334155;
-            colSky = 0xFF475569; colAmber = 0xFF475569; colRose = 0xFF475569;
-            colArt[0] = 0xFF0F172A; colArt[1] = 0xFF64748B; colArt[2] = 0xFF94A3B8;
-        }
+        int idx = (coolTone ? 4 : 0) + (monoMode ? 2 : 0) + (darkMode ? 0 : 1);
+        themeName = THEME_NAMES[idx];
+        int[] t = THEMES[idx];
+        colBg = t[0]; colS1 = t[1]; colS2 = t[2]; colPressed = t[3];
+        colHairline = t[4]; colSpecular = t[5]; colInk = t[6]; colSecondary = t[7];
+        colAccent = t[8]; colAccentInk = t[9]; colOk = t[10]; colSky = t[11];
+        colAmber = t[12]; colRose = t[13];
+        colArt[0] = t[14]; colArt[1] = t[15]; colArt[2] = t[16];
     }
 
     private static boolean isValidArt(String a) {
@@ -672,8 +556,7 @@ public final class CarnotLauncherActivity extends Activity {
                     else if (which == 4) nextArt = "horizon";
                     else if (which == 5) nextArt = "dots";
                     else if (which == 6) nextArt = "clean";
-                    String next = nextTone + ":" + nextColor + ":" + nextArt;
-                    saveStyleKey(next);
+                    saveStyleKey(nextTone + ":" + nextColor + ":" + nextArt);
                     recreate();
                 })
                 .show();
@@ -715,11 +598,12 @@ public final class CarnotLauncherActivity extends Activity {
                 String q = (filterInput != null && filterInput.getText() != null)
                         ? filterInput.getText().toString() : "";
                 applyFilter(q);
-            }
-            if (dockRow != null && dockRow.getChildCount() == 0) {
-                rebuildDock();
+            } else if (adapter != null) {
+                // Rebind icons lazily after onStop() eviction (< 5 ms)
+                adapter.notifyDataSetChanged();
             }
         }
+        if (artView != null) artView.invalidate();
         updateHeaderAndStatus();
         handler.removeMessages(MSG_TICK);
         handler.sendEmptyMessageDelayed(MSG_TICK, 5000);
@@ -733,10 +617,19 @@ public final class CarnotLauncherActivity extends Activity {
     }
 
     @Override
+    protected void onStop() {
+        resumed = false;
+        handler.removeMessages(MSG_TICK);
+        releaseHiddenResources();
+        super.onStop();
+    }
+
+    @Override
     protected void onDestroy() {
         handler.removeCallbacksAndMessages(null);
         dismissDialog();
-        iconCache.evictAll();
+        recycleIconCache();
+        if (artView != null) artView.releaseTransient();
         if (pkgReceiverRegistered) {
             pkgReceiverRegistered = false;
             try { unregisterReceiver(pkgReceiver); } catch (Throwable ignored) {}
@@ -756,23 +649,40 @@ public final class CarnotLauncherActivity extends Activity {
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
         if (level >= TRIM_MEMORY_UI_HIDDEN) {
-            statusExpanded = false;
-            if (statusDetailsBox != null) statusDetailsBox.setVisibility(View.GONE);
-            if (statusChevron != null) statusChevron.setText("\u25BE");
-            dismissDialog();
-            timeFmt = null;
-            dateFmt = null;
-            iconCache.evictAll();
-            if (!resumed) {
-                handler.removeMessages(MSG_TICK);
-                if (!visibleApps.isEmpty()) {
-                    visibleApps.clear();
-                    if (adapter != null) adapter.notifyDataSetChanged();
+            releaseHiddenResources();
+            if (!resumed && !visibleApps.isEmpty()) {
+                visibleApps.clear();
+                if (adapter != null) adapter.notifyDataSetChanged();
+            }
+        }
+    }
+
+    private void releaseHiddenResources() {
+        if (statusPill != null) statusPill.collapse();
+        dismissDialog();
+        timeFmt = null;
+        dateFmt = null;
+        if (artView != null) artView.releaseTransient();
+        recycleIconCache();
+    }
+
+    private void recycleIconCache() {
+        // Detach bitmap references from visible tiles first so onDraw never sees a recycled bitmap
+        if (gridView != null) {
+            int count = gridView.getChildCount();
+            for (int i = 0; i < count; i++) {
+                View child = gridView.getChildAt(i);
+                if (child instanceof AppTileView) {
+                    ((AppTileView) child).clearBitmapRef();
                 }
             }
         }
-        if (level >= TRIM_MEMORY_MODERATE && !resumed && dockRow != null) {
-            dockRow.removeAllViews();
+        Map<String, Bitmap> snap = iconCache.snapshot();
+        iconCache.evictAll();
+        for (Bitmap bmp : snap.values()) {
+            if (bmp != null && !bmp.isRecycled()) {
+                bmp.recycle();
+            }
         }
     }
 
@@ -790,10 +700,8 @@ public final class CarnotLauncherActivity extends Activity {
     public void onBackPressed() {
         if (filterInput != null && filterInput.getText().length() > 0) {
             filterInput.setText("");
-        } else if (statusExpanded) {
-            statusExpanded = false;
-            statusDetailsBox.setVisibility(View.GONE);
-            statusChevron.setText("\u25BE");
+        } else if (statusPill != null && statusPill.isExpanded()) {
+            statusPill.collapse();
         }
     }
 
@@ -874,7 +782,6 @@ public final class CarnotLauncherActivity extends Activity {
                 if (ri == null || ri.activityInfo == null) continue;
                 String pkg = ri.activityInfo.packageName;
                 if (selfPkg.equals(pkg)) continue;
-                // Hide redundant stock Material 3 twins when Carnot equivalent is installed
                 if (hasFiles && ("com.android.documentsui".equals(pkg) || "com.google.android.documentsui".equals(pkg))) continue;
                 if (hasSettings && "com.android.settings".equals(pkg)) continue;
                 if (hasGallery && ("com.android.gallery3d".equals(pkg) || "com.google.android.apps.photosgo".equals(pkg))) continue;
@@ -883,12 +790,10 @@ public final class CarnotLauncherActivity extends Activity {
                 if ("com.android.quicksearchbox".equals(pkg) || "com.android.stk".equals(pkg)) continue;
                 CharSequence cs = ri.loadLabel(pm);
                 String label = (cs != null && cs.length() > 0) ? cs.toString().trim() : pkg;
-                String shortLbl = shortenLabel(pkg, label);
-                allApps.add(new AppEntry(label, shortLbl, pkg, ri.activityInfo.name));
+                allApps.add(new AppEntry(label, shortenLabel(pkg, label), pkg, ri.activityInfo.name));
             }
         }
         sortAndRefresh();
-        rebuildDock();
         if (resumed) updateHeaderAndStatus();
     }
 
@@ -918,55 +823,6 @@ public final class CarnotLauncherActivity extends Activity {
         String q = (filterInput != null && filterInput.getText() != null)
                 ? filterInput.getText().toString() : "";
         applyFilter(q);
-    }
-
-    private void rebuildDock() {
-        if (dockRow == null) return;
-        dockRow.removeAllViews();
-
-        addDockTile("\uD83D\uDCDE", "Call", colOk, () -> launchDockMatch(
-                new String[]{"org.carnot.phone", "dialer", "telecom", "phone"}, new Intent(Intent.ACTION_DIAL)));
-        addDockTile("\uD83D\uDCAC", "Chat", colSky, () -> launchDockMatch(
-                new String[]{"org.carnot.messages", "messaging", "mms", "messages", "sms", "whatsapp"},
-                new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MESSAGING)));
-        addDockTile("\uD83D\uDCF7", "Camera", colAccent, () -> launchDockMatch(
-                new String[]{"camera", "aperture"}, new Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)));
-        addDockTile("\u2699\uFE0F", "Settings", colSecondary, () -> launchDockMatch(
-                new String[]{"org.carnot.settings", "com.android.settings"}, new Intent(Settings.ACTION_SETTINGS)));
-    }
-
-    private void addDockTile(String emoji, String label, int toneColor, Runnable action) {
-        LinearLayout tile = new LinearLayout(this);
-        tile.setOrientation(LinearLayout.VERTICAL);
-        tile.setGravity(Gravity.CENTER_HORIZONTAL);
-        tile.setPadding(dp(4), dp(2), dp(4), dp(2));
-
-        int bg = monoMode ? withAlpha(colS2, 0xEC) : tintSurface(toneColor);
-        int border = monoMode ? colHairline : tintStroke(toneColor);
-        TextView badge = new TextView(this);
-        badge.setText(emoji);
-        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 23);
-        badge.setGravity(Gravity.CENTER);
-        badge.setDuplicateParentStateEnabled(true);
-        badge.setBackground(new SurfaceDrawable(bg, colPressed, border, colSpecular, dp(16)));
-        applyMonoLayer(badge);
-        tile.addView(badge, new LinearLayout.LayoutParams(dp(52), dp(52)));
-
-        TextView lbl = new TextView(this);
-        lbl.setText(label);
-        lbl.setTextColor(colSecondary);
-        lbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        lbl.setGravity(Gravity.CENTER);
-        lbl.setSingleLine(true);
-        LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lLp.topMargin = dp(4);
-        tile.addView(lbl, lLp);
-
-        attachPressFeedback(tile);
-        tile.setOnClickListener(v -> action.run());
-        dockRow.addView(tile, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
     }
 
     private void launchDockMatch(String[] keywords, Intent fallback) {
@@ -1051,26 +907,13 @@ public final class CarnotLauncherActivity extends Activity {
         } catch (Throwable ignored) {}
 
         int freePct = (totalKb > 0) ? (int) Math.max(0, Math.min(100, (availKb * 100L) / totalKb)) : 50;
-        String mood;
-        int dotColor;
-        if (freePct >= 35) {
-            mood = "Smooth";
-            dotColor = colOk;
-        } else if (freePct >= 20) {
-            mood = "Steady";
-            dotColor = colAmber;
-        } else {
-            mood = "Busy";
-            dotColor = colRose;
-        }
-        statusDot.setDotColor(dotColor);
-        statusLabel.setText("\u26A1 " + mood + " \u00B7 " + freePct + "% Free");
-
+        String mood = (freePct >= 35) ? "Smooth" : (freePct >= 20 ? "Steady" : "Busy");
+        int dotColor = (freePct >= 35) ? colOk : (freePct >= 20 ? colAmber : colRose);
         float usedFrac = (totalKb > 0) ? Math.max(0.05f, Math.min(1f, 1f - ((float) availKb / totalKb))) : 0.4f;
-        memBarView.setProgress(usedFrac, dotColor);
-        statusDetailsText.setText(String.format(Locale.US,
+        String details = String.format(Locale.US,
                 "%.1f GB free of %.1f GB  \u00B7  Hold for diagnostics",
-                availKb / 1048576f, totalKb / 1048576f));
+                availKb / 1048576f, totalKb / 1048576f);
+        statusPill.update(dotColor, "\u26A1 " + mood + " \u00B7 " + freePct + "% Free", usedFrac, details);
 
         String reclaimed = "0", coldOps = "0", psiSome = "0.00", memdRss = "?", frozen = "0";
         long sysuiDramKb = -1L, gmsDramKb = -1L;
@@ -1110,14 +953,18 @@ public final class CarnotLauncherActivity extends Activity {
                 fmtKb(sysuiDramKb), fmtKb(gmsDramKb), fgBoosted);
     }
 
+    @SuppressWarnings("deprecation")
     private Bitmap loadAppIcon(String pkg) {
         Bitmap cached = iconCache.get(pkg);
         if (cached != null && !cached.isRecycled()) return cached;
         try {
             Drawable d = getPackageManager().getApplicationIcon(pkg);
             if (d == null) return null;
-            Bitmap bmp = Bitmap.createBitmap(ICON_PX, ICON_PX, Bitmap.Config.ARGB_8888);
+            boolean opaque = (d.getOpacity() == PixelFormat.OPAQUE) || (d instanceof AdaptiveIconDrawable);
+            Bitmap bmp = Bitmap.createBitmap(ICON_PX, ICON_PX,
+                    opaque ? Bitmap.Config.RGB_565 : Bitmap.Config.ARGB_8888);
             Canvas c = new Canvas(bmp);
+            if (opaque) c.drawColor(colS2);
             Path clip = new Path();
             float r = ICON_PX * 0.24f;
             clip.addRoundRect(new RectF(0, 0, ICON_PX, ICON_PX), r, r, Path.Direction.CW);
@@ -1208,20 +1055,18 @@ public final class CarnotLauncherActivity extends Activity {
         return (i < 0) ? 0L : parseLongSafe(line.substring(i + 1), 0L);
     }
 
-    private int dp(int v) {
-        return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
+    private void drawMachinedRect(Canvas c, RectF rf, float r, int fill, int stroke) {
+        tileFillPaint.setColor(fill);
+        c.drawRoundRect(rf, r, r, tileFillPaint);
+        tileStrokePaint.setColor(stroke);
+        c.drawRoundRect(rf, r, r, tileStrokePaint);
+        if (rf.right - r > rf.left + r + 2f) {
+            c.drawLine(rf.left + r, rf.top + 1f, rf.right - r, rf.top + 1f, tileSpecPaint);
+        }
     }
 
-    private static final class CellHolder {
-        final ImageView iconImg;
-        final TextView emojiBadge;
-        final TextView label;
-
-        CellHolder(ImageView iconImg, TextView emojiBadge, TextView label) {
-            this.iconImg = iconImg;
-            this.emojiBadge = emojiBadge;
-            this.label = label;
-        }
+    private int dp(int v) {
+        return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
     }
 
     private final class AppGridAdapter extends BaseAdapter {
@@ -1231,88 +1076,356 @@ public final class CarnotLauncherActivity extends Activity {
 
         @Override
         public View getView(int pos, View convertView, ViewGroup parent) {
-            LinearLayout cell;
-            CellHolder h;
-            if (convertView instanceof LinearLayout && convertView.getTag() instanceof CellHolder) {
-                cell = (LinearLayout) convertView;
-                h = (CellHolder) cell.getTag();
-            } else {
-                cell = new LinearLayout(CarnotLauncherActivity.this);
-                cell.setOrientation(LinearLayout.VERTICAL);
-                cell.setGravity(Gravity.CENTER_HORIZONTAL);
-                cell.setPadding(dp(2), dp(4), dp(2), dp(4));
+            AppTileView tile = (convertView instanceof AppTileView)
+                    ? (AppTileView) convertView : new AppTileView(CarnotLauncherActivity.this);
+            tile.bind(visibleApps.get(pos));
+            return tile;
+        }
+    }
 
-                int boxSz = dp(56);
-                ImageView img = new ImageView(CarnotLauncherActivity.this);
-                img.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                img.setPadding(dp(6), dp(6), dp(6), dp(6));
-                img.setDuplicateParentStateEnabled(true);
-                img.setBackground(new SurfaceDrawable(withAlpha(colS2, 0xEE), colPressed, colHairline, colSpecular, dp(18)));
-                img.setColorFilter(monoMode ? monoFilter : null);
-                cell.addView(img, new LinearLayout.LayoutParams(boxSz, boxSz));
+    /**
+     * Single-View Canvas Grid Cell (1 View replacing 4 nested Views + Drawables).
+     * Draws squircle badge, 1 px hairline + top specular rim, clipped 64x64 icon or
+     * emoji glyph (100% pure monochrome in mono mode via transient saveLayer), and label.
+     */
+    private final class AppTileView extends View {
+        private final RectF boxRf = new RectF();
+        private final RectF iconRf = new RectF();
+        private AppEntry entry;
+        private String emoji;
+        private Bitmap iconBmp;
+        private int bgCol;
+        private int strokeCol;
+        private boolean pinned;
 
-                TextView emoji = new TextView(CarnotLauncherActivity.this);
-                emoji.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26);
-                emoji.setGravity(Gravity.CENTER);
-                emoji.setDuplicateParentStateEnabled(true);
-                applyMonoLayer(emoji);
-                cell.addView(emoji, new LinearLayout.LayoutParams(boxSz, boxSz));
+        AppTileView(Context ctx) {
+            super(ctx);
+        }
 
-                TextView tv = new TextView(CarnotLauncherActivity.this);
-                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-                tv.setGravity(Gravity.CENTER);
-                tv.setSingleLine(true);
-                tv.setEllipsize(TextUtils.TruncateAt.END);
-                LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                tLp.topMargin = dp(5);
-                cell.addView(tv, tLp);
-
-                h = new CellHolder(img, emoji, tv);
-                cell.setTag(h);
-            }
-
-            AppEntry e = visibleApps.get(pos);
-            String builtinEmoji = builtinEmojiFor(e.pkg);
-            if (builtinEmoji != null) {
-                h.iconImg.setVisibility(View.GONE);
-                h.emojiBadge.setVisibility(View.VISIBLE);
-                h.emojiBadge.setText(builtinEmoji);
+        void bind(AppEntry e) {
+            this.entry = e;
+            this.pinned = pinnedPkgs.contains(e.pkg);
+            this.emoji = builtinEmojiFor(e.pkg);
+            if (emoji != null) {
+                this.iconBmp = null;
                 if (monoMode) {
-                    h.emojiBadge.setBackground(new SurfaceDrawable(
-                            withAlpha(colS2, 0xEE), colPressed, colHairline, colSpecular, dp(18)));
+                    this.bgCol = withAlpha(colS2, 0xEE);
+                    this.strokeCol = colHairline;
                 } else {
                     int tone = builtinToneFor(e.pkg);
-                    h.emojiBadge.setBackground(new SurfaceDrawable(
-                            tintSurface(tone), colPressed, tintStroke(tone), colSpecular, dp(18)));
+                    this.bgCol = tintSurface(tone);
+                    this.strokeCol = tintStroke(tone);
                 }
             } else {
-                Bitmap bmp = loadAppIcon(e.pkg);
-                if (bmp != null) {
-                    h.emojiBadge.setVisibility(View.GONE);
-                    h.iconImg.setVisibility(View.VISIBLE);
-                    h.iconImg.setImageBitmap(bmp);
+                this.iconBmp = loadAppIcon(e.pkg);
+                this.bgCol = withAlpha(colS2, 0xEE);
+                this.strokeCol = colHairline;
+            }
+            invalidate();
+        }
+
+        void clearBitmapRef() {
+            this.iconBmp = null;
+        }
+
+        @Override
+        protected void drawableStateChanged() {
+            super.drawableStateChanged();
+            invalidate();
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            int w = MeasureSpec.getSize(widthMeasureSpec);
+            setMeasuredDimension(w, dp(84));
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            if (entry == null) return;
+            int w = getWidth();
+            float boxSz = dp(56);
+            float top = dp(4);
+            float left = (w - boxSz) * 0.5f;
+            float r = dp(18);
+
+            boxRf.set(left + 0.5f, top + 0.5f, left + boxSz - 0.5f, top + boxSz - 0.5f);
+            drawMachinedRect(c, boxRf, r, isPressed() ? colPressed : bgCol, strokeCol);
+
+            if (emoji != null) {
+                int save = (monoMode && monoLayerPaint != null) ? c.saveLayer(boxRf, monoLayerPaint) : -1;
+                Paint.FontMetrics fm = tileEmojiPaint.getFontMetrics();
+                float cy = boxRf.centerY() - (fm.ascent + fm.descent) * 0.5f;
+                c.drawText(emoji, boxRf.centerX(), cy, tileEmojiPaint);
+                if (save >= 0) c.restoreToCount(save);
+            } else {
+                if (iconBmp == null || iconBmp.isRecycled()) {
+                    iconBmp = loadAppIcon(entry.pkg);
+                }
+                if (iconBmp != null && !iconBmp.isRecycled()) {
+                    float pad = dp(6);
+                    iconRf.set(left + pad, top + pad, left + boxSz - pad, top + boxSz - pad);
+                    c.drawBitmap(iconBmp, null, iconRf, tileBmpPaint);
                 } else {
-                    h.iconImg.setVisibility(View.GONE);
-                    h.emojiBadge.setVisibility(View.VISIBLE);
-                    h.emojiBadge.setText(e.shortLabel.isEmpty() ? "?" : e.shortLabel.substring(0, 1).toUpperCase(Locale.ROOT));
-                    h.emojiBadge.setTextColor(colInk);
-                    h.emojiBadge.setBackground(new SurfaceDrawable(
-                            withAlpha(colS2, 0xEE), colPressed, colHairline, colSpecular, dp(18)));
+                    String ch = entry.shortLabel.isEmpty() ? "?" : entry.shortLabel.substring(0, 1).toUpperCase(Locale.ROOT);
+                    tileLabelPaint.setColor(colInk);
+                    Paint.FontMetrics fm = tileLabelPaint.getFontMetrics();
+                    c.drawText(ch, boxRf.centerX(), boxRf.centerY() - (fm.ascent + fm.descent) * 0.5f, tileLabelPaint);
                 }
             }
 
-            boolean pinned = pinnedPkgs.contains(e.pkg);
-            h.label.setText(pinned ? ("\u2B50 " + e.shortLabel) : e.shortLabel);
-            h.label.setTextColor(pinned ? colAccent : colInk);
-            return cell;
+            String rawLbl = pinned ? ("\u2B50 " + entry.shortLabel) : entry.shortLabel;
+            CharSequence fitted = TextUtils.ellipsize(rawLbl, tileLabelPaint, Math.max(1f, w - dp(4)), TextUtils.TruncateAt.END);
+            tileLabelPaint.setColor(pinned ? colAccent : colInk);
+            Paint.FontMetrics lfm = tileLabelPaint.getFontMetrics();
+            float ly = top + boxSz + dp(5) - lfm.ascent;
+            c.drawText(fitted, 0, fitted.length(), w * 0.5f, ly, tileLabelPaint);
+        }
+    }
+
+    /** Single-View Canvas Calm Status Pill (replaces 8 nested Views). */
+    private final class StatusPillView extends View {
+        private final Paint dotP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint textP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint subP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rf = new RectF();
+        private final RectF barRf = new RectF();
+        private final RectF txtBounds = new RectF();
+        private boolean expanded = false;
+        private boolean pressed = false;
+        private int dotColor = 0xFF31D77B;
+        private float usedFrac = 0.4f;
+        private String primary = "\u26A1 Smooth";
+        private String details = "";
+
+        StatusPillView(Context ctx) {
+            super(ctx);
+            float d = getResources().getDisplayMetrics().density;
+            textP.setColor(colInk);
+            textP.setTextSize(13f * d);
+            textP.setFontFeatureSettings("tnum");
+            subP.setColor(colSecondary);
+            subP.setTextSize(12f * d);
+            subP.setFontFeatureSettings("tnum");
+
+            setClickable(true);
+            setLongClickable(true);
+            setOnClickListener(v -> {
+                expanded = !expanded;
+                requestLayout();
+                invalidate();
+                updateHeaderAndStatus();
+            });
+            setOnLongClickListener(v -> {
+                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                showDiagnosticsDialog();
+                return true;
+            });
+        }
+
+        boolean isExpanded() { return expanded; }
+
+        void collapse() {
+            if (expanded) {
+                expanded = false;
+                requestLayout();
+                invalidate();
+            }
+        }
+
+        void update(int dotCol, String label, float frac, String detailLine) {
+            this.dotColor = dotCol;
+            this.primary = label;
+            this.usedFrac = frac;
+            this.details = detailLine;
+            invalidate();
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent ev) {
+            int act = ev.getActionMasked();
+            if (act == MotionEvent.ACTION_DOWN) {
+                pressed = true;
+                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                invalidate();
+            } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                pressed = false;
+                invalidate();
+            }
+            return super.onTouchEvent(ev);
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            int w = MeasureSpec.getSize(widthMeasureSpec);
+            setMeasuredDimension(w, expanded ? dp(78) : dp(40));
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            int w = getWidth(), h = getHeight();
+            float r = dp(18);
+            rf.set(0.5f, 0.5f, w - 0.5f, h - 0.5f);
+            drawMachinedRect(c, rf, r, pressed ? colPressed : withAlpha(colS1, 0xE6), colHairline);
+
+            float padH = dp(14);
+            float rowCy = dp(20);
+            float dotR = dp(4);
+            dotP.setColor(dotColor);
+            c.drawCircle(padH + dotR, rowCy, dotR, dotP);
+
+            Paint.FontMetrics fm = textP.getFontMetrics();
+            float textY = rowCy - (fm.ascent + fm.descent) * 0.5f;
+            float textX = padH + dotR * 2 + dp(8);
+            if (monoMode && monoLayerPaint != null) {
+                txtBounds.set(textX, dp(4), w - dp(32), dp(36));
+                int save = c.saveLayer(txtBounds, monoLayerPaint);
+                c.drawText(primary, textX, textY, textP);
+                c.restoreToCount(save);
+            } else {
+                c.drawText(primary, textX, textY, textP);
+            }
+
+            subP.setTextAlign(Paint.Align.RIGHT);
+            c.drawText(expanded ? "\u25B4" : "\u25BE", w - padH, textY, subP);
+            subP.setTextAlign(Paint.Align.LEFT);
+
+            if (expanded) {
+                float barY = dp(40);
+                float barH = dp(6);
+                float barW = w - padH * 2;
+                barRf.set(padH, barY, padH + barW, barY + barH);
+                dotP.setColor(colHairline);
+                c.drawRoundRect(barRf, barH * 0.5f, barH * 0.5f, dotP);
+                barRf.set(padH, barY, padH + Math.max(barH, barW * usedFrac), barY + barH);
+                dotP.setColor(dotColor);
+                c.drawRoundRect(barRf, barH * 0.5f, barH * 0.5f, dotP);
+
+                Paint.FontMetrics sfm = subP.getFontMetrics();
+                c.drawText(details, padH, barY + barH + dp(6) - sfm.ascent, subP);
+            }
+        }
+    }
+
+    /** Single-View Canvas Bottom Visual Dock (1 View replacing 14 nested Views). */
+    private final class DockBarView extends View {
+        private final String[] emojis = {"\uD83D\uDCDE", "\uD83D\uDCAC", "\uD83D\uDCF7", "\u2699\uFE0F"};
+        private final String[] labels = {"Call", "Chat", "Camera", "Settings"};
+        private final Paint lblPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint emPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rf = new RectF();
+        private int pressedIdx = -1;
+
+        DockBarView(Context ctx) {
+            super(ctx);
+            float d = getResources().getDisplayMetrics().density;
+            lblPaint.setTextAlign(Paint.Align.CENTER);
+            lblPaint.setTextSize(11f * d);
+            lblPaint.setColor(colSecondary);
+            emPaint.setTextAlign(Paint.Align.CENTER);
+            emPaint.setTextSize(23f * d);
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            int w = MeasureSpec.getSize(widthMeasureSpec);
+            setMeasuredDimension(w, dp(84));
+        }
+
+        private int toneFor(int idx) {
+            if (idx == 0) return colOk;
+            if (idx == 1) return colSky;
+            if (idx == 2) return colAccent;
+            return colSecondary;
+        }
+
+        private void triggerSlot(int idx) {
+            if (idx == 0) {
+                launchDockMatch(new String[]{"org.carnot.phone", "dialer", "telecom", "phone"},
+                        new Intent(Intent.ACTION_DIAL));
+            } else if (idx == 1) {
+                launchDockMatch(new String[]{"org.carnot.messages", "messaging", "mms", "messages", "sms", "whatsapp"},
+                        new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MESSAGING));
+            } else if (idx == 2) {
+                launchDockMatch(new String[]{"camera", "aperture"},
+                        new Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA));
+            } else if (idx == 3) {
+                launchDockMatch(new String[]{"org.carnot.settings", "com.android.settings"},
+                        new Intent(Settings.ACTION_SETTINGS));
+            }
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent ev) {
+            int w = getWidth();
+            if (w <= 0) return false;
+            int idx = Math.max(0, Math.min(3, (int) (ev.getX() * 4f / w)));
+            int act = ev.getActionMasked();
+            if (act == MotionEvent.ACTION_DOWN) {
+                pressedIdx = idx;
+                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                invalidate();
+                return true;
+            } else if (act == MotionEvent.ACTION_MOVE) {
+                if (ev.getY() < 0 || ev.getY() > getHeight()) {
+                    if (pressedIdx != -1) { pressedIdx = -1; invalidate(); }
+                } else if (pressedIdx != idx) {
+                    pressedIdx = idx;
+                    invalidate();
+                }
+                return true;
+            } else if (act == MotionEvent.ACTION_UP) {
+                int hit = pressedIdx;
+                pressedIdx = -1;
+                invalidate();
+                if (hit >= 0) triggerSlot(hit);
+                return true;
+            } else if (act == MotionEvent.ACTION_CANCEL) {
+                pressedIdx = -1;
+                invalidate();
+                return true;
+            }
+            return super.onTouchEvent(ev);
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            int w = getWidth();
+            if (w <= 0) return;
+
+            // Subtle 1 px top divider hairline
+            tileStrokePaint.setColor(colHairline);
+            c.drawLine(0, 0.5f, w, 0.5f, tileStrokePaint);
+
+            float slotW = w * 0.25f;
+            float boxSz = dp(52);
+            float top = dp(10);
+            float r = dp(16);
+            Paint.FontMetrics efm = emPaint.getFontMetrics();
+            Paint.FontMetrics lfm = lblPaint.getFontMetrics();
+
+            for (int i = 0; i < 4; i++) {
+                float cx = slotW * (i + 0.5f);
+                float left = cx - boxSz * 0.5f;
+                rf.set(left + 0.5f, top + 0.5f, left + boxSz - 0.5f, top + boxSz - 0.5f);
+
+                int tone = toneFor(i);
+                int bg = (i == pressedIdx) ? colPressed : (monoMode ? withAlpha(colS2, 0xEC) : tintSurface(tone));
+                int border = monoMode ? colHairline : tintStroke(tone);
+                drawMachinedRect(c, rf, r, bg, border);
+
+                int save = (monoMode && monoLayerPaint != null) ? c.saveLayer(rf, monoLayerPaint) : -1;
+                c.drawText(emojis[i], cx, rf.centerY() - (efm.ascent + efm.descent) * 0.5f, emPaint);
+                if (save >= 0) c.restoreToCount(save);
+
+                c.drawText(labels[i], cx, top + boxSz + dp(4) - lfm.ascent, lblPaint);
+            }
         }
     }
 
     /**
      * 0-FPS 64K-style procedural Canvas backdrop (Waves, Isotherm, Horizon, Dots, Clean).
-     * Renders once inside onDraw() using Paint.DITHER_FLAG with zero timers, zero retained
-     * bitmaps, and 0.0% idle CPU.
+     * Releases Path and Shader objects cleanly when hidden (onStop / onTrimMemory).
      */
     private final class CarnotArtView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
@@ -1322,29 +1435,28 @@ public final class CarnotLauncherActivity extends Activity {
             super(ctx);
         }
 
+        void releaseTransient() {
+            path.rewind();
+            paint.setShader(null);
+        }
+
         @Override
         protected void onDraw(Canvas c) {
-            int w = getWidth();
-            int h = getHeight();
+            int w = getWidth(), h = getHeight();
             if (w <= 0 || h <= 0) return;
 
             c.drawColor(colBg);
             if ("clean".equals(artMode)) return;
 
             float d = getResources().getDisplayMetrics().density;
-            if ("waves".equals(artMode)) {
-                drawWaves(c, w, h, d);
-            } else if ("contour".equals(artMode)) {
-                drawIsotherm(c, w, h, d);
-            } else if ("horizon".equals(artMode)) {
-                drawHorizon(c, w, h, d);
-            } else if ("dots".equals(artMode)) {
-                drawDots(c, w, h, d);
-            }
+            if ("waves".equals(artMode)) drawWaves(c, w, h, d);
+            else if ("contour".equals(artMode)) drawIsotherm(c, w, h, d);
+            else if ("horizon".equals(artMode)) drawHorizon(c, w, h, d);
+            else if ("dots".equals(artMode)) drawDots(c, w, h, d);
+            paint.setShader(null);
         }
 
         private void drawWaves(Canvas c, int w, int h, float d) {
-            // Subtle upper atmospheric wash
             paint.setStyle(Paint.Style.FILL);
             paint.setShader(new LinearGradient(0, 0, w * 0.7f, h * 0.45f,
                     withAlpha(colArt[0], darkMode ? 0x22 : 0x1A),
@@ -1372,14 +1484,12 @@ public final class CarnotLauncherActivity extends Activity {
                     if (i == 0) path.moveTo(x, y);
                     else path.lineTo(x, y);
                 }
-                // Crest line
                 paint.setStyle(Paint.Style.STROKE);
                 paint.setStrokeWidth(1.25f * d);
                 paint.setShader(null);
                 paint.setColor(withAlpha(colArt[k], lineA[k]));
                 c.drawPath(path, paint);
 
-                // Downward silk ribbon gradient fill
                 path.lineTo(w, h);
                 path.lineTo(0, h);
                 path.close();
@@ -1393,7 +1503,6 @@ public final class CarnotLauncherActivity extends Activity {
         }
 
         private void drawIsotherm(Canvas c, int w, int h, float d) {
-            // Subtle upper-right thermodynamic glow
             paint.setStyle(Paint.Style.FILL);
             paint.setShader(new RadialGradient(w * 0.85f, h * 0.14f, w * 0.85f,
                     withAlpha(colArt[0], darkMode ? 0x1E : 0x16),
@@ -1401,15 +1510,13 @@ public final class CarnotLauncherActivity extends Activity {
             c.drawRect(0, 0, w, h, paint);
             paint.setShader(null);
 
-            // Carnot P-V hyperbolic isotherms: y = h * (offset + C / (x/w + k))
             paint.setStyle(Paint.Style.STROKE);
             int steps = 40;
             for (int n = 0; n < 10; n++) {
                 float cVal = 0.045f + n * 0.055f;
                 float yShift = -0.06f + n * 0.032f;
-                int col = colArt[n % 3];
                 int alpha = darkMode ? (0x54 - n * 3) : (0x46 - n * 3);
-                paint.setColor(withAlpha(col, Math.max(0x18, alpha)));
+                paint.setColor(withAlpha(colArt[n % 3], Math.max(0x18, alpha)));
                 paint.setStrokeWidth((n % 3 == 0 ? 1.35f : 0.9f) * d);
 
                 path.reset();
@@ -1423,7 +1530,6 @@ public final class CarnotLauncherActivity extends Activity {
                 c.drawPath(path, paint);
             }
 
-            // 2 steep Carnot adiabatic cross-curves (P * V^gamma = const)
             paint.setStrokeWidth(1.1f * d);
             for (int m = 0; m < 2; m++) {
                 float cAd = 0.09f + m * 0.14f;
@@ -1441,11 +1547,7 @@ public final class CarnotLauncherActivity extends Activity {
         }
 
         private void drawHorizon(Canvas c, int w, int h, float d) {
-            float cx = w * 0.84f;
-            float cy = h * 0.16f;
-            float maxR = w * 1.05f;
-
-            // Layered atmospheric radial glow
+            float cx = w * 0.84f, cy = h * 0.16f;
             paint.setStyle(Paint.Style.FILL);
             int[] stops = {
                 withAlpha(colArt[0], darkMode ? 0x42 : 0x36),
@@ -1453,12 +1555,11 @@ public final class CarnotLauncherActivity extends Activity {
                 withAlpha(colArt[2], darkMode ? 0x12 : 0x0E),
                 withAlpha(colArt[2], 0)
             };
-            float[] pos = {0f, 0.34f, 0.68f, 1f};
-            paint.setShader(new RadialGradient(cx, cy, maxR, stops, pos, Shader.TileMode.CLAMP));
+            paint.setShader(new RadialGradient(cx, cy, w * 1.05f, stops,
+                    new float[]{0f, 0.34f, 0.68f, 1f}, Shader.TileMode.CLAMP));
             c.drawRect(0, 0, w, h, paint);
             paint.setShader(null);
 
-            // Thin concentric orbital arcs
             paint.setStyle(Paint.Style.STROKE);
             float[] radii = {0.16f, 0.28f, 0.42f, 0.58f, 0.76f, 0.96f};
             for (int i = 0; i < radii.length; i++) {
@@ -1468,7 +1569,6 @@ public final class CarnotLauncherActivity extends Activity {
                 c.drawCircle(cx, cy, w * radii[i], paint);
             }
 
-            // Soft lower horizon rule + mist wash
             float hy = h * 0.72f;
             paint.setStyle(Paint.Style.FILL);
             paint.setShader(new LinearGradient(0, hy, 0, h,
@@ -1534,20 +1634,12 @@ public final class CarnotLauncherActivity extends Activity {
             specPaint.setColor(specCol);
         }
 
-        @Override
-        public boolean isStateful() {
-            return normalCol != pressedCol;
-        }
+        @Override public boolean isStateful() { return normalCol != pressedCol; }
 
         @Override
         protected boolean onStateChange(int[] state) {
             boolean p = false;
-            for (int s : state) {
-                if (s == android.R.attr.state_pressed) {
-                    p = true;
-                    break;
-                }
-            }
+            for (int s : state) if (s == android.R.attr.state_pressed) { p = true; break; }
             if (p != pressed) {
                 pressed = p;
                 fillPaint.setColor(pressed ? pressedCol : normalCol);
@@ -1565,65 +1657,14 @@ public final class CarnotLauncherActivity extends Activity {
             float r = Math.min(radius, Math.min(rf.width(), rf.height()) * 0.5f);
             c.drawRoundRect(rf, r, r, fillPaint);
             c.drawRoundRect(rf, r, r, strokePaint);
-            float sx0 = rf.left + r;
-            float sx1 = rf.right - r;
-            if (sx1 > sx0 + 2f) {
-                c.drawLine(sx0, rf.top + 1f, sx1, rf.top + 1f, specPaint);
+            if (rf.right - r > rf.left + r + 2f) {
+                c.drawLine(rf.left + r, rf.top + 1f, rf.right - r, rf.top + 1f, specPaint);
             }
         }
 
         @Override public void setAlpha(int alpha) {}
         @Override public void setColorFilter(ColorFilter cf) {}
         @Override @SuppressWarnings("deprecation") public int getOpacity() { return PixelFormat.TRANSLUCENT; }
-    }
-
-    private static final class DotView extends View {
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-
-        DotView(Context ctx) {
-            super(ctx);
-            paint.setColor(0xFF31D77B);
-        }
-
-        void setDotColor(int c) {
-            paint.setColor(c);
-            invalidate();
-        }
-
-        @Override
-        protected void onDraw(Canvas c) {
-            float r = Math.min(getWidth(), getHeight()) * 0.5f;
-            c.drawCircle(getWidth() * 0.5f, getHeight() * 0.5f, r, paint);
-        }
-    }
-
-    private final class MemoryBarView extends View {
-        private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF rf = new RectF();
-        private float frac = 0.4f;
-
-        MemoryBarView(Context ctx) {
-            super(ctx);
-            trackPaint.setColor(colHairline);
-            fillPaint.setColor(colOk);
-        }
-
-        void setProgress(float usedFrac, int color) {
-            frac = usedFrac;
-            fillPaint.setColor(color);
-            invalidate();
-        }
-
-        @Override
-        protected void onDraw(Canvas c) {
-            int w = getWidth(), h = getHeight();
-            float r = h * 0.5f;
-            rf.set(0, 0, w, h);
-            c.drawRoundRect(rf, r, r, trackPaint);
-            rf.set(0, 0, Math.max(h, w * frac), h);
-            c.drawRoundRect(rf, r, r, fillPaint);
-        }
     }
 
     /** Procedural vector Control Center sliders icon (0 B bitmap RAM). */

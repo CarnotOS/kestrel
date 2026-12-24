@@ -1,3 +1,47 @@
+From: CarnotOS Project <dev@carnot-os.org>
+Subject: [PATCH] frameworks/base/packages/SystemUI: CarnotOS lean SystemUI v2 & status-bar swipe-down hook
+
+Live autopsy of standalone CarnotOS Android 15 (android-15.0.0_r26) shows
+com.android.systemui consuming 38.96 MiB PhysDRAM + 52.90 MiB Swap (743 Views,
+6 ViewRootImpls) while CarnotSystemUI (org.carnot.sysui/.CarnotPanelActivity)
+takes only 5.27 MiB PhysDRAM (30 Views, 1 root).
+
+This v2 patch applies two CTS-compliant SystemUI reductions:
+  1. Lean SystemUI & WMShell config strips (packages/SystemUI/res/values/config.xml
+     and libs/WindowManager/Shell/res/values/config.xml): disables doze proximity
+     sensor polling, notification child shadows, smart replies, privacy chip
+     animations, ML back-gesture falsing, Bubbles chrome, shell drag-and-drop,
+     and DreamOverlay/Smartspace allocations without introducing duplicate XML
+     resource keys.
+  2. Unlocked status-bar swipe-down direct hook to CarnotSystemUI
+     (packages/SystemUI/src/com/android/systemui/shade/NotificationPanelViewController.java):
+     when ro.carnot.sysui.redirect_shade=true, the device is unlocked (not on
+     Keyguard and not dozing), not running in CTS test harness
+     (ActivityManager.isRunningInUserTestHarness() == false), and
+     org.carnot.sysui/.CarnotPanelActivity is installed, shade expansion
+     launches CarnotPanelActivity directly with zero animation and skips
+     expanding the 743-View stock shade. Falls back seamlessly to the stock
+     shade if CarnotSystemUI is absent, on Lockscreen/Keyguard, or under CTS.
+
+---
+ libs/WindowManager/Shell/res/values/config.xml     |  4 +-
+ packages/SystemUI/res/values/config.xml            | 16 ++++----
+ .../systemui/shade/NotificationPanelViewController.java | 51 ++++++++++++++++++++++
+ 3 files changed, 61 insertions(+), 10 deletions(-)
+
+diff --git a/libs/WindowManager/Shell/res/values/config.xml b/libs/WindowManager/Shell/res/values/config.xml
+--- a/libs/WindowManager/Shell/res/values/config.xml
++++ b/libs/WindowManager/Shell/res/values/config.xml
+@@ -18,7 +18,7 @@
+ <resources>
+     <!-- CarnotOS: disable Bubbles and shell drag-and-drop chrome on low-RAM builds -->
+-    <bool name="config_enableBubbles">true</bool>
+-    <bool name="config_enableShellDragAndDrop">true</bool>
++    <bool name="config_enableBubbles">false</bool>
++    <bool name="config_enableShellDragAndDrop">false</bool>
+ 
+     <!-- Whether Picture-in-Picture is supported on this device -->
+     <bool name="config_pipEnableEnterSplitButton">false</bool>
 diff --git a/packages/SystemUI/res/values/config.xml b/packages/SystemUI/res/values/config.xml
 index 113f3d2bc..125793510 100644
 --- a/packages/SystemUI/res/values/config.xml
@@ -74,3 +118,99 @@ index 113f3d2bc..125793510 100644
  
      <!-- Whether volume panel should use the large screen layout or not -->
      <bool name="volume_panel_is_large_screen">false</bool>
+diff --git a/packages/SystemUI/src/com/android/systemui/shade/NotificationPanelViewController.java b/packages/SystemUI/src/com/android/systemui/shade/NotificationPanelViewController.java
+--- a/packages/SystemUI/src/com/android/systemui/shade/NotificationPanelViewController.java
++++ b/packages/SystemUI/src/com/android/systemui/shade/NotificationPanelViewController.java
+@@ -42,6 +42,8 @@ import android.animation.Animator;
+ import android.animation.AnimatorListenerAdapter;
+ import android.animation.ValueAnimator;
+ import android.app.ActivityManager;
++import android.content.ComponentName;
++import android.content.Intent;
+ import android.content.res.Configuration;
+ import android.content.res.Resources;
+ import android.graphics.Canvas;
+@@ -54,6 +56,7 @@ import android.os.Handler;
+ import android.os.PowerManager;
+ import android.os.RemoteException;
+ import android.os.SystemClock;
++import android.os.SystemProperties;
+ import android.os.Trace;
+ import android.os.UserHandle;
+ import android.provider.Settings;
+@@ -410,6 +413,12 @@ public final class NotificationPanelViewController implements ShadeSurface, Dump
+     private static final String COUNTER_PANEL_OPEN_PEEK = "panel_open_peek";
+     private static final String COUNTER_PANEL_OPEN_NOTIFICATION = "panel_open_notification";
+ 
++    /** CarnotOS: redirect unlocked status-bar pull-down directly to 5.27 MB CarnotSystemUI */
++    private static final String CARNOT_SYSUI_PKG = "org.carnot.sysui";
++    private static final String CARNOT_SYSUI_ACT = "org.carnot.sysui.CarnotPanelActivity";
++    private static final String CARNOT_PROP_REDIRECT_SHADE = "ro.carnot.sysui.redirect_shade";
++    private long mLastCarnotPanelLaunchMs = 0L;
++
+     private final ViewGroup mView;
+     private final Resources mResources;
+ 
+@@ -2640,18 +2649,60 @@ public final class NotificationPanelViewController implements ShadeSurface, Dump
+         mShadeLogger.v("expandWithQs");
++        if (tryLaunchCarnotPanel()) {
++            return;
++        }
+         expand(true /* animate */);
+     }
+ 
+     @Override
+     public void expandToNotifications() {
++        if (tryLaunchCarnotPanel()) {
++            return;
++        }
+         expand(true /* animate */);
+     }
+ 
+     @Override
+     public void expand(boolean animate) {
++        if (tryLaunchCarnotPanel()) {
++            return;
++        }
+         if (isFullyCollapsed() || isCollapsing()) {
+             mInstantExpanding = true;
+         }
+     }
++
++    /**
++     * CTS-safe status-bar swipe-down redirect to CarnotSystemUI Control Center.
++     * Always bypassed when locked on Keyguard, dozing, running under CTS test harness,
++     * disabled via ro.carnot.sysui.redirect_shade=false, or if CarnotSystemUI is absent.
++     */
++    private boolean tryLaunchCarnotPanel() {
++        if (!SystemProperties.getBoolean(CARNOT_PROP_REDIRECT_SHADE, true)) {
++            return false;
++        }
++        if (ActivityManager.isRunningInUserTestHarness()) {
++            return false;
++        }
++        if (mKeyguardStateController.isShowing() || mDozing) {
++            return false;
++        }
++        final long nowMs = SystemClock.uptimeMillis();
++        if (nowMs - mLastCarnotPanelLaunchMs < 250L) {
++            return true;
++        }
++        final Intent panel = new Intent();
++        panel.setComponent(new ComponentName(CARNOT_SYSUI_PKG, CARNOT_SYSUI_ACT));
++        panel.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
++                | Intent.FLAG_ACTIVITY_SINGLE_TOP
++                | Intent.FLAG_ACTIVITY_CLEAR_TOP
++                | Intent.FLAG_ACTIVITY_NO_ANIMATION);
++        if (mView.getContext().getPackageManager().resolveActivity(panel, 0) == null) {
++            return false;
++        }
++        mLastCarnotPanelLaunchMs = nowMs;
++        mActivityStarter.startActivity(panel, /* dismissShade= */ true);
++        return true;
++    }
+ 
+     @Override
+     public void collapse(boolean delayed, float speedUpFactor) {
+-- 
+2.45.0

@@ -384,6 +384,40 @@ def verify_staging_tree(
                 reasons.append("forbidden DAC_OVERRIDE capability present")
             report.add("carnot_memd_rc", False, "; ".join(reasons))
 
+    # 2b. Verify carnot-debloat.rc init telemetry & logd diet
+    debloat_rc = find_first_existing(
+        staging_dir,
+        [
+            "system_ext/etc/init/carnot-debloat.rc",
+            "system/system_ext/etc/init/carnot-debloat.rc",
+            "system/etc/init/carnot-debloat.rc",
+        ],
+    )
+    if debloat_rc is None:
+        report.add("carnot_debloat_rc", False, "Missing carnot-debloat.rc in system_ext/etc/init/")
+    else:
+        db_text = strip_hash_comments(debloat_rc.read_text(encoding="utf-8", errors="replace"))
+        req_db = (
+            "property:ro.carnot.trim_telemetry=true",
+            "property:sys.boot_completed=1",
+            "setprop persist.logd.size 65536",
+            "stop traced",
+            "stop traced_probes",
+            "stop statsd",
+            "stop incidentd",
+            "stop storaged",
+        )
+        missing_db = [t for t in req_db if t not in db_text]
+        stops_logd = bool(re.search(r"^\s*stop\s+logd\b", db_text, re.MULTILINE))
+        db_ok = (len(missing_db) == 0) and (not stops_logd)
+        report.add(
+            "carnot_debloat_rc",
+            db_ok,
+            f"Valid telemetry/logd diet rc at {debloat_rc.relative_to(staging_dir)}"
+            if db_ok
+            else f"carnot-debloat.rc issues: missing={missing_db}, stops_logd={stops_logd}",
+        )
+
     # 3. Verify all 6 Carnot APKs
     apk_search_roots = [
         "system_ext/app",
@@ -602,28 +636,44 @@ def verify_source_overlay(repo_root: Path) -> VerificationReport:
             "lto:",
             "prebuilt_etc",
             'name: "carnot-memd.rc"',
+            'name: "carnot-debloat.rc"',
             'name: "CarnotLauncher"',
             '"Launcher3QuickStep"',
+            '"QuickSearchBox"',
             'name: "CarnotIME"',
             '"LatinIME"',
             'name: "CarnotFiles"',
             'name: "CarnotClock"',
             '"DeskClock"',
+            '"Calendar"',
             'name: "CarnotCalc"',
             '"ExactCalculator"',
             'name: "CarnotSystemUI"',
             'name: "CarnotSettings"',
+            '"DeviceDiagnostics"',
             'name: "CarnotGallery"',
+            '"Gallery2"',
             'name: "CarnotMessages"',
+            '"messaging"',
             'name: "CarnotPhone"',
         ]
         missing_tokens = [t for t in required_bp_tokens if t not in bp_text]
+        # Verify CTS-critical stock Settings and Dialer are NOT overridden
+        overrides_blocks = re.findall(r"overrides\s*:\s*\[([^\]]*)\]", bp_text, re.DOTALL)
+        all_overrides = " ".join(overrides_blocks)
+        forbidden_overrides = [
+            mod for mod in ('"Settings"', '"Dialer"') if mod in all_overrides
+        ]
+        # Verify prebuilt_etc blocks never use unsupported 'overrides:' property
+        prebuilt_blocks = re.findall(r"prebuilt_etc\s*\{([^}]*)\}", bp_text, re.DOTALL)
+        bad_prebuilt_override = any("overrides:" in blk for blk in prebuilt_blocks)
+        bp_mod_ok = (len(missing_tokens) == 0) and (len(forbidden_overrides) == 0) and (not bad_prebuilt_override)
         report.add(
             "android_bp_modules",
-            len(missing_tokens) == 0,
-            "All required Soong modules, flags, and overrides present"
-            if not missing_tokens
-            else f"Missing tokens in Android.bp: {', '.join(missing_tokens)}",
+            bp_mod_ok,
+            "All required Soong modules, flags, and CTS-safe overrides present"
+            if bp_mod_ok
+            else f"Android.bp issues: missing={missing_tokens}, forbidden_overrides={forbidden_overrides}, prebuilt_override={bad_prebuilt_override}",
         )
 
     # 2. SELinux policy checks
@@ -645,7 +695,8 @@ def verify_source_overlay(repo_root: Path) -> VerificationReport:
             "init_daemon_domain(carnot_memd)",
             "sys_nice",
             "sys_ptrace",
-            "proc_pressure_mem",
+            "sys_resource",
+            "proc_pressure_mem:file rw_file_perms",
             "sysfs_zram",
             "sysfs_lru_gen_enabled",
             "cgroup_v2",
@@ -665,6 +716,22 @@ def verify_source_overlay(repo_root: Path) -> VerificationReport:
                 errs.append(f"missing rules: {', '.join(missing_te)}")
             detail = "; ".join(errs)
         report.add("sepolicy_te", ok, detail)
+
+        # Verify /proc scan dontaudit rules to prevent logd avc denial spam
+        has_kernel_dontaudit = bool(
+            re.search(r"^\s*dontaudit\s+carnot_memd\s+kernel:dir\s+\{[^}]*search[^}]*\};", te_text, re.MULTILINE)
+        )
+        has_domain_dontaudit = bool(
+            re.search(r"^\s*dontaudit\s+carnot_memd\s+domain:dir\s+\{[^}]*search[^}]*\};", te_text, re.MULTILINE)
+        )
+        da_ok = has_kernel_dontaudit and has_domain_dontaudit
+        report.add(
+            "sepolicy_te_dontaudit",
+            da_ok,
+            "carnot_memd.te suppresses harmless /proc scan avc denials on kernel:dir and domain:dir"
+            if da_ok
+            else f"Missing dontaudit rules in carnot_memd.te (kernel={has_kernel_dontaudit}, domain={has_domain_dontaudit})",
+        )
 
     if not fc_path.is_file():
         report.add("sepolicy_file_contexts", False, f"Missing {fc_path}")
@@ -694,19 +761,51 @@ def verify_source_overlay(repo_root: Path) -> VerificationReport:
         rc_text = strip_hash_comments(rc_path.read_text(encoding="utf-8"))
         has_status_path = any(flag in rc_text for flag in REQUIRED_STATUS_PATH_FLAGS)
         has_misc_dir = "mkdir /data/misc/carnot 0755 root system" in rc_text
+        has_sys_resource = "SYS_RESOURCE" in rc_text
         rc_ok = (
             "service carnot-memd /system_ext/bin/carnot-memd" in rc_text
             and "class late_start" in rc_text
             and has_status_path
             and has_misc_dir
+            and has_sys_resource
             and "DAC_OVERRIDE" not in rc_text
         )
         report.add(
             "init_rc",
             rc_ok,
-            "carnot-memd.rc valid, CTS-clean, and uses --status-path /data/misc/carnot/status.txt"
+            "carnot-memd.rc valid, CTS-clean, grants SYS_RESOURCE for PSI epoll, and uses --status-path /data/misc/carnot/status.txt"
             if rc_ok
-            else f"Invalid carnot-memd.rc (status_path={has_status_path}, misc_dir={has_misc_dir})",
+            else f"Invalid carnot-memd.rc (status_path={has_status_path}, misc_dir={has_misc_dir}, sys_resource={has_sys_resource})",
+        )
+
+    # 3b. PID 1 telemetry & logd diet init rc check (carnot-debloat.rc)
+    debloat_rc_path = vendor_dir / "carnot-debloat.rc"
+    if not debloat_rc_path.is_file():
+        report.add("carnot_debloat_rc", False, f"Missing {debloat_rc_path}")
+    else:
+        db_raw = debloat_rc_path.read_text(encoding="utf-8")
+        db_text = strip_hash_comments(db_raw)
+        req_db = (
+            "property:ro.carnot.trim_telemetry=true",
+            "property:sys.boot_completed=1",
+            "setprop persist.traced.enable 0",
+            "setprop persist.logd.size 65536",
+            "stop traced",
+            "stop traced_probes",
+            "stop statsd",
+            "stop incidentd",
+            "stop storaged",
+        )
+        missing_db = [t for t in req_db if t not in db_text]
+        stops_logd = bool(re.search(r"^\s*stop\s+logd\b", db_text, re.MULTILINE))
+        has_em_dash_db = "\u2014" in db_raw
+        db_ok = (len(missing_db) == 0) and (not stops_logd) and (not has_em_dash_db)
+        report.add(
+            "carnot_debloat_rc",
+            db_ok,
+            "carnot-debloat.rc trims telemetry daemons and shrinks logd rings to 64 KiB while keeping logd alive"
+            if db_ok
+            else f"carnot-debloat.rc issues: missing={missing_db}, stops_logd={stops_logd}, em_dash={has_em_dash_db}",
         )
 
     # 4. Makefiles check (carnot_lowram.mk + treble_arm64_bvN.mk + treble_a64_bvN.mk + AndroidProducts.mk)
@@ -876,14 +975,64 @@ def verify_source_overlay(repo_root: Path) -> VerificationReport:
         report.add("mk_carnot_mk", False, f"Missing {carnot_mk}")
     else:
         cmk_txt = carnot_mk.read_text(encoding="utf-8")
-        req_cmk = ("CarnotSettings", "CarnotGallery", "CarnotMessages", "CarnotPhone", "CarnotFrameworkOverlay")
+        req_cmk = (
+            "CarnotSettings",
+            "CarnotGallery",
+            "CarnotMessages",
+            "CarnotPhone",
+            "CarnotFrameworkOverlay",
+            "carnot-debloat.rc",
+        )
         missing_cmk = [t for t in req_cmk if t not in cmk_txt]
         report.add(
             "mk_carnot_mk",
             len(missing_cmk) == 0 and not cmk_txt.rstrip().endswith("\\"),
-            "carnot.mk registers all 4 extended Carnot apps and CarnotFrameworkOverlay"
+            "carnot.mk registers all 4 extended Carnot apps, CarnotFrameworkOverlay, and carnot-debloat.rc"
             if not missing_cmk
             else f"carnot.mk missing: {', '.join(missing_cmk)}",
+        )
+
+    # 6b. Live 10x tuning script check (system/apply_carnot_10x_live.sh)
+    live_sh = repo_root / "system" / "apply_carnot_10x_live.sh"
+    if not live_sh.is_file():
+        report.add("live_10x_script", False, f"Missing {live_sh}")
+    else:
+        ltext = live_sh.read_text(encoding="utf-8")
+        is_exec = os.access(live_sh, os.X_OK)
+        has_em = "\u2014" in ltext
+        req_live = (
+            "--revert",
+            "logcat -G 64K",
+            "persist.traced.enable",
+            "max_cached_processes 8",
+            "cached_apps_freezer enabled",
+            "neuralnetworks",
+            "carnot-memd",
+            "com.android.federatedcompute.services",
+            "com.android.ondevicepersonalization.services",
+        )
+        missing_live = [t for t in req_live if t not in ltext]
+        # Verify SAFE_DISABLE_PKGS block never includes protected CTS/microG packages
+        m_safe = re.search(r'SAFE_DISABLE_PKGS="([^"]*)"', ltext, re.DOTALL)
+        safe_pkgs = set(m_safe.group(1).split()) if m_safe else set()
+        protected_hit = [
+            p for p in safe_pkgs
+            if p in (
+                "com.android.settings",
+                "com.android.phone",
+                "com.android.systemui",
+                "com.android.dialer",
+                "com.google.android.gms",
+            )
+            or p.startswith("com.android.providers.")
+        ]
+        live_ok = is_exec and (not has_em) and (len(missing_live) == 0) and (len(protected_hit) == 0)
+        report.add(
+            "live_10x_script",
+            live_ok,
+            "system/apply_carnot_10x_live.sh executable, reversible, and CTS/microG-safe"
+            if live_ok
+            else f"apply_carnot_10x_live.sh issues: exec={is_exec}, em_dash={has_em}, missing={missing_live}, protected_hit={protected_hit}",
         )
 
     # 7. FLASHING.md check (exists + no em dashes)
@@ -952,7 +1101,20 @@ def _build_synthetic_tree(root: Path, target: str = "treble_arm64_bvN", variant:
         "    class late_start\n"
         "    user root\n"
         "    group root system readproc\n"
-        "    capabilities SYS_NICE SYS_PTRACE\n",
+        "    capabilities SYS_NICE SYS_PTRACE SYS_RESOURCE\n",
+        encoding="utf-8",
+    )
+
+    debloat_path = root / "system_ext" / "etc" / "init" / "carnot-debloat.rc"
+    debloat_path.write_text(
+        "on property:sys.boot_completed=1 && property:ro.carnot.trim_telemetry=true\n"
+        "    setprop persist.traced.enable 0\n"
+        "    setprop persist.logd.size 65536\n"
+        "    stop traced\n"
+        "    stop traced_probes\n"
+        "    stop statsd\n"
+        "    stop incidentd\n"
+        "    stop storaged\n",
         encoding="utf-8",
     )
 
@@ -1135,6 +1297,23 @@ def run_self_test() -> int:
         tests.append(("pass_erofs_xattr_parser", lbl_ok == "u:object_r:carnot_memd_exec:s0", f"label={lbl_ok!r}"))
         lbl_bad = parse_erofs_xattr_selinux("File: /system/system_ext/bin/carnot-memd\nsecurity.selinux: u:object_r:system_file:s0\n")
         tests.append(("neg_erofs_xattr_wrong_label", lbl_bad == "u:object_r:system_file:s0" and lbl_bad != "u:object_r:carnot_memd_exec:s0", f"label={lbl_bad!r}"))
+
+        # 17. Negative: missing carnot-debloat.rc
+        t17 = tmp_path / "neg_missing_debloat_rc"
+        _build_synthetic_tree(t17)
+        (t17 / "system_ext" / "etc" / "init" / "carnot-debloat.rc").unlink()
+        r17 = verify_staging_tree(t17)
+        failed17 = {c.name for c in r17.checks if not c.passed}
+        tests.append(("neg_missing_debloat_rc", (not r17.ok) and "carnot_debloat_rc" in failed17, f"failed={sorted(failed17)}"))
+
+        # 18. Negative: carnot-debloat.rc illegally stopping logd
+        t18 = tmp_path / "neg_debloat_stops_logd"
+        _build_synthetic_tree(t18)
+        db18 = t18 / "system_ext" / "etc" / "init" / "carnot-debloat.rc"
+        db18.write_text(db18.read_text() + "    stop logd\n", encoding="utf-8")
+        r18 = verify_staging_tree(t18)
+        failed18 = {c.name for c in r18.checks if not c.passed}
+        tests.append(("neg_debloat_stops_logd", (not r18.ok) and "carnot_debloat_rc" in failed18, f"failed={sorted(failed18)}"))
 
     passed = sum(1 for _, ok, _ in tests if ok)
     print(f"[verify_gsi_image] Self-test suite: {passed}/{len(tests)} passed")

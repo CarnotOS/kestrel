@@ -76,7 +76,7 @@ public final class CarnotGalleryActivity extends Activity
     private static final String DEFAULT_STYLE = "warm:color:waves";
     private static final int REQ_MEDIA_PERM = 201;
     private static final int MAX_CACHED_THUMBS = 24;
-    private static final int THUMB_PX = 192;
+    private static final int THUMB_PX = 160;
 
     // Flat 8x16 theme palette (stride 16)
     private static final int[] PAL = {
@@ -138,6 +138,7 @@ public final class CarnotGalleryActivity extends Activity
 
     private int activeChip = 0; // 0=All, 1=Camera, 2=Downloads, 3=Shots
     private int viewerIdx = -1;
+    private boolean resumed = false;
     private Bitmap activeFullBitmap;
 
     private LinearLayout gridPane, viewerPane;
@@ -377,15 +378,31 @@ public final class CarnotGalleryActivity extends Activity
     protected void onResume() {
         super.onResume();
         if (!currentStyleSig().equals(appliedSig)) { recreate(); return; }
+        resumed = true;
         updatePermissionBanner();
         scanPhotos();
+        if (viewerIdx >= 0 && viewerIdx < visPhotos.size()) {
+            openViewer(viewerIdx);
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        resumed = false;
+        super.onPause();
+    }
+
+    @Override
+    protected void onStop() {
+        releaseHiddenMemory(false);
+        super.onStop();
     }
 
     @Override
     protected void onDestroy() {
         dismissDialog();
         decoder.shutdownNow();
-        thumbCache.evictAll();
+        releaseThumbCache();
         clearFullBitmap();
         super.onDestroy();
     }
@@ -394,10 +411,40 @@ public final class CarnotGalleryActivity extends Activity
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
         if (level >= TRIM_MEMORY_UI_HIDDEN) {
-            dismissDialog();
-            thumbCache.evictAll();
-            dateFmt = null;
-            if (viewerIdx < 0) clearFullBitmap();
+            releaseHiddenMemory(level >= TRIM_MEMORY_BACKGROUND);
+        }
+    }
+
+    private void releaseHiddenMemory(boolean dropList) {
+        dismissDialog();
+        dateFmt = null;
+        if (!resumed) {
+            releaseThumbCache();
+            clearFullBitmap();
+            if (dropList) {
+                allPhotos.clear();
+                visPhotos.clear();
+                if (adapter != null) adapter.notifyDataSetChanged();
+            }
+        }
+    }
+
+    private void releaseThumbCache() {
+        if (gridView != null) {
+            for (int i = 0; i < gridView.getChildCount(); i++) {
+                View child = gridView.getChildAt(i);
+                if (child instanceof SquareImageView) {
+                    ((SquareImageView) child).releaseCanvas();
+                } else if (child instanceof ImageView) {
+                    ((ImageView) child).setImageDrawable(null);
+                }
+            }
+        }
+        if (viewerImage != null) viewerImage.setImageDrawable(null);
+        java.util.Map<String, Bitmap> snap = thumbCache.snapshot();
+        thumbCache.evictAll();
+        for (Bitmap b : snap.values()) {
+            if (b != null && !b.isRecycled()) b.recycle();
         }
     }
 
@@ -829,17 +876,22 @@ public final class CarnotGalleryActivity extends Activity
     }
 
     private final class SquareImageView extends ImageView {
-        private final Path clip = new Path();
-        private final RectF rf = new RectF();
-        private final Paint border = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private Path clip;
+        private RectF rf;
+        private Paint border;
         private final float rad;
 
         SquareImageView(Context ctx) {
             super(ctx);
             rad = dp(12);
             setScaleType(ScaleType.CENTER_CROP);
-            border.setStyle(Paint.Style.STROKE);
-            border.setStrokeWidth(1.5f);
+        }
+
+        void releaseCanvas() {
+            setImageDrawable(null);
+            clip = null;
+            rf = null;
+            border = null;
         }
 
         @Override
@@ -851,6 +903,13 @@ public final class CarnotGalleryActivity extends Activity
         protected void onDraw(Canvas c) {
             int w = getWidth(), h = getHeight();
             if (w <= 0 || h <= 0) return;
+            if (clip == null) {
+                clip = new Path();
+                rf = new RectF();
+                border = new Paint(Paint.ANTI_ALIAS_FLAG);
+                border.setStyle(Paint.Style.STROKE);
+                border.setStrokeWidth(1.5f);
+            }
             rf.set(0.75f, 0.75f, w - 0.75f, h - 0.75f);
             clip.reset();
             clip.addRoundRect(rf, rad, rad, Path.Direction.CW);

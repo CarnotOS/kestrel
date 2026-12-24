@@ -579,8 +579,15 @@ public final class CarnotClockActivity extends Activity {
     }
 
     @Override
+    protected void onStop() {
+        releaseHiddenMemory();
+        super.onStop();
+    }
+
+    @Override
     protected void onDestroy() {
         handler.removeCallbacksAndMessages(null);
+        releaseHiddenMemory();
         super.onDestroy();
     }
 
@@ -588,8 +595,18 @@ public final class CarnotClockActivity extends Activity {
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
         if (level >= TRIM_MEMORY_UI_HIDDEN) {
-            hmFmt = null; secFmt = null; dateFmt = null; utcFmt = null;
-            if (!resumed) handler.removeCallbacksAndMessages(null);
+            releaseHiddenMemory();
+        }
+    }
+
+    private void releaseHiddenMemory() {
+        hmFmt = null;
+        secFmt = null;
+        dateFmt = null;
+        utcFmt = null;
+        if (!resumed) {
+            handler.removeCallbacksAndMessages(null);
+            if (timerRing != null) timerRing.releaseCanvas();
         }
     }
 
@@ -945,25 +962,37 @@ public final class CarnotClockActivity extends Activity {
     }
 
     private final class TimerRingView extends View {
-        private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint arcPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint tickPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF arcBounds = new RectF();
+        private Paint bgPaint, trackPaint, arcPaint, tickPaint;
+        private RectF arcBounds;
 
         TimerRingView(Context ctx) {
             super(ctx);
-            trackPaint.setStyle(Paint.Style.STROKE);
-            arcPaint.setStyle(Paint.Style.STROKE);
-            arcPaint.setStrokeCap(Paint.Cap.ROUND);
-            tickPaint.setStyle(Paint.Style.STROKE);
-            tickPaint.setStrokeWidth(1.5f);
+        }
+
+        void releaseCanvas() {
+            bgPaint = null;
+            trackPaint = null;
+            arcPaint = null;
+            tickPaint = null;
+            arcBounds = null;
         }
 
         @Override
         protected void onDraw(Canvas c) {
             int w = getWidth(), h = getHeight();
             if (w <= 0 || h <= 0) return;
+            if (bgPaint == null) {
+                bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                trackPaint.setStyle(Paint.Style.STROKE);
+                arcPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                arcPaint.setStyle(Paint.Style.STROKE);
+                arcPaint.setStrokeCap(Paint.Cap.ROUND);
+                tickPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                tickPaint.setStyle(Paint.Style.STROKE);
+                tickPaint.setStrokeWidth(1.5f);
+                arcBounds = new RectF();
+            }
 
             float cx = w * 0.5f, cy = h * 0.5f;
             float stroke = dp(7);

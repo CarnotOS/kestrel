@@ -18,10 +18,12 @@ type carnot_memd_data_file, file_type, data_file_type, core_data_file_type, mlst
 init_daemon_domain(carnot_memd)
 
 # Least-privilege Linux capabilities:
-#   - sys_nice:   setpriority(), sched_setaffinity(), and process_madvise()
-#   - sys_ptrace: PTRACE_MODE_READ_FSCREDS for /proc/<pid>/maps, smaps_rollup,
-#                 pidfd_open(), and process_madvise()
-allow carnot_memd self:capability { sys_nice sys_ptrace };
+#   - sys_nice:     setpriority(), sched_setaffinity(), and process_madvise()
+#   - sys_ptrace:   PTRACE_MODE_READ_FSCREDS for /proc/<pid>/maps, smaps_rollup,
+#                   pidfd_open(), and process_madvise()
+#   - sys_resource: CAP_SYS_RESOURCE required by Linux psi_trigger_create() for
+#                   1-second /proc/pressure/memory epoll_wait triggers (matches lmkd)
+allow carnot_memd self:capability { sys_nice sys_ptrace sys_resource };
 allow carnot_memd self:process { getsched setsched signal };
 allow carnot_memd self:file rw_file_perms;
 
@@ -68,6 +70,8 @@ r_dir_file(carnot_memd, surfaceflinger)
 r_dir_file(carnot_memd, dex2oat)
 r_dir_file(carnot_memd, installd)
 r_dir_file(carnot_memd, mediaextractor)
+r_dir_file(carnot_memd, cameraserver)
+r_dir_file(carnot_memd, mediaswcodec)
 
 allow carnot_memd {
     appdomain
@@ -77,6 +81,13 @@ allow carnot_memd {
     installd
     mediaextractor
 }:process { getsched setsched };
+
+# Suppress harmless /proc/<pid> scan audit noise on kernel threads and non-target
+# domains so logd is never spammed with avc denials (denials remain strictly enforced).
+dontaudit carnot_memd kernel:dir { search open read getattr };
+dontaudit carnot_memd kernel:file { open read getattr };
+dontaudit carnot_memd domain:dir { search getattr open read };
+dontaudit carnot_memd domain:file { open read getattr };
 
 # Working-set prefetch via posix_fadvise(POSIX_FADV_WILLNEED) on core libraries and fonts
 allow carnot_memd system_file:file r_file_perms;

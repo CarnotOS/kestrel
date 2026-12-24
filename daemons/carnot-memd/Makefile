@@ -1,4 +1,4 @@
-# CarnotOS Kestrel — Multi-ABI ARM64 + ARM32 Android NDK Build
+# CarnotOS Kestrel - Multi-ABI ARM64 + ARM32 Android NDK Build
 # Many real 2 GB budget phones (Redmi A-series, Unisoc SC9863A, Helio A22)
 # run 32-bit Android userspace (armeabi-v7a) on 64-bit or 32-bit kernels.
 # Building both ABIs ensures carnot-memd runs on virtually every real budget phone.

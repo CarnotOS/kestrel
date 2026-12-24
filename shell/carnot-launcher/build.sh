@@ -32,7 +32,7 @@ javac --release 11 \
     $(find "${OUT}/classes" -name '*.class')
 
 (cd "${OUT}/dex" && zip -q -9 -u "${OUT}/unsigned.apk" classes.dex)
-"${BUILD_TOOLS}/zipalign" -f 4 "${OUT}/unsigned.apk" "${OUT}/aligned.apk"
+"${BUILD_TOOLS}/zipalign" -z -f 4 "${OUT}/unsigned.apk" "${OUT}/aligned.apk"
 
 KEYSTORE="${DIR}/../carnot-debug.keystore"
 if [ ! -f "${KEYSTORE}" ]; then

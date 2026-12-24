@@ -423,8 +423,14 @@ public final class CarnotFilesActivity extends Activity {
     }
 
     @Override
+    protected void onStop() {
+        releaseHiddenMemory();
+        super.onStop();
+    }
+
+    @Override
     protected void onDestroy() {
-        dismissDialog();
+        releaseHiddenMemory();
         super.onDestroy();
     }
 
@@ -432,14 +438,20 @@ public final class CarnotFilesActivity extends Activity {
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
         if (level >= TRIM_MEMORY_UI_HIDDEN) {
-            dismissDialog();
-            dateFmt = null;
-            if (!resumed && !visibleEntries.isEmpty()) {
+            releaseHiddenMemory();
+        }
+    }
+
+    private void releaseHiddenMemory() {
+        dismissDialog();
+        dateFmt = null;
+        if (!resumed) {
+            if (!visibleEntries.isEmpty() || !allEntries.isEmpty()) {
                 visibleEntries.clear();
+                allEntries.clear();
                 if (adapter != null) adapter.notifyDataSetChanged();
             }
         }
-        if (level >= TRIM_MEMORY_BACKGROUND && !resumed) allEntries.clear();
     }
 
     @Override
