@@ -1,0 +1,95 @@
+CarnotOS Kestrel v1.1.0-kestrel - Zero-Patch Standalone Cold-Boot Verification Proof
+====================================================================================
+
+Date (UTC): 2026-12-25
+Source Commit: 774af965a2f84c4ed5b6b6d93d7f3b8f975cb404 (patches/proofs synced at 93d57cb6)
+Verification Host: macOS Apple Silicon (Android Emulator 35+, Pixel 3a AVD, 2560 MiB guest RAM, 4 vCPU)
+Boot Method: Non-destructive isolated super repack (/tmp/carnot-emulator-sysdir-v110) with fresh -wipe-data cold boot, ZERO runtime patches, ZERO bind-mounts, ZERO post-boot scripts.
+
+1. Dual-Target GSI Artifact Checksums & Streaming EROFS Integrity
+-----------------------------------------------------------------
+- Target 1 (64-bit ARM64): carnot-kestrel-treble_arm64_bvN-vanilla.img.xz
+  * Compressed Size : 803,254,040 B (766.04 MiB; raw EROFS 1,230,663,680 B, lz4hc)
+  * SHA-256         : bb9b5b5c92e38459fbc69f1c3069dc4c8bb70dd7e319c266df0b7efb380bf462 (OK)
+  * EROFS Superblock: magic 0xE0F5E1E2 (valid), 261,364 blocks, 5,013 inodes
+  * verify_gsi_image: 26/26 PASS (carnot-memd 39,112 B ELF64 AArch64, xattr u:object_r:carnot_memd_exec:s0)
+- Target 2 (2 GB Go A64): carnot-kestrel-treble_a64_bvN-vanilla.img.xz
+  * Compressed Size : 584,639,568 B (557.56 MiB; raw EROFS 913,698,816 B, lz4hc)
+  * SHA-256         : c749c1fe3a3cfabf33711ea9a9552e945c48160f9a94c629f61ff0fd347ff281 (OK)
+  * EROFS Superblock: magic 0xE0F5E1E2 (valid), 184,679 blocks, 4,040 inodes
+  * verify_gsi_image: 26/26 PASS (carnot-memd 22,776 B ELF32 ARM EABI5 PIE, xattr u:object_r:carnot_memd_exec:s0)
+
+2. Zero-Patch Cold-Boot System State (treble_arm64_bvN on Pixel 3a)
+-------------------------------------------------------------------
+- sys.boot_completed  : 1 (fresh -wipe-data cold boot)
+- ro.build.fingerprint: CarnotOS/carnot_treble_arm64_bvN/tdgsi_arm64_ab:15/BP1A.250405.007/eng.ekansh:userdebug/test-keys
+- Kernel              : Linux localhost 6.6.30-carnot-kestrel-4k+ #3 SMP PREEMPT aarch64
+- SELinux             : Enforcing
+- Root Mount          : /dev/block/dm-0 on / type erofs (ro,seclabel,relatime,user_xattr,acl,cache_strategy=readaround)
+- Patch 0001 v2 Logs  : SystemServer confirmed "CarnotOS: system_server Binder max threads=16" and pruned ContentCapture, Attention, RotationResolver, SystemCaptions, WearableSensing, OnDeviceIntelligence, AmbientContext, AppPrediction, SearchUi, WallpaperEffectsGeneration, BlobStore, IncidentCompanion, and Translation (preserving DreamManagerService cleanly).
+
+3. Preinstalled Bare-Metal Suite (10 Apps + Static Framework RRO)
+-----------------------------------------------------------------
+- org.carnot.launcher          : /system/system_ext/app/CarnotLauncher/CarnotLauncher.apk (v9 / 1.4-kestrel; 30 attached Views, 1 ViewRootImpl)
+- org.carnot.ime               : /system/system_ext/app/CarnotIME/CarnotIME.apk (v5 / 1.4-kestrel)
+- org.carnot.sysui             : /system/system_ext/priv-app/CarnotSystemUI/CarnotSystemUI.apk (v4 / 1.4-kestrel)
+- org.carnot.settings          : /system/system_ext/app/CarnotSettings/CarnotSettings.apk (v2 / 1.4-kestrel)
+- org.carnot.gallery           : /system/product/app/CarnotGallery/CarnotGallery.apk (v2 / 1.4-kestrel)
+- org.carnot.messages          : /system/product/app/CarnotMessages/CarnotMessages.apk (v1 / 1.3-kestrel)
+- org.carnot.phone             : /system/product/app/CarnotPhone/CarnotPhone.apk (v1 / 1.3-kestrel)
+- org.carnot.files             : /system/product/app/CarnotFiles/CarnotFiles.apk (v4 / 1.4-kestrel)
+- org.carnot.clock             : /system/product/app/CarnotClock/CarnotClock.apk (v4 / 1.4-kestrel)
+- org.carnot.calc              : /system/product/app/CarnotCalc/CarnotCalc.apk (v4 / 1.4-kestrel)
+- org.carnot.overlay.framework : /system/system_ext/overlay/CarnotFrameworkOverlay.apk (v2 / 1.4-kestrel; [x] active in cmd overlay list android, 0 processes, 0 B private dirty RAM)
+
+4. Auto-Bound WebView Provider on Cold Boot (Zero Manual Commands)
+------------------------------------------------------------------
+- cmd webviewupdate dump:
+  * Current WebView package (name, version): (com.android.webview, 128.0.6613.88)
+  * Any WebView package installed: true
+  * Number of relros started: 1 / finished: 1
+- org.chromium.webview_shell/.WebViewBrowserActivity launched cleanly (Status: ok, 0 crashes).
+
+5. carnot-memd v0.8.1 Native Kernel PSI epoll_wait (SELinux Enforcing)
+----------------------------------------------------------------------
+- Process / Domain : pid=879, ppid=1 (init), u:r:carnot_memd:s0, Enforcing
+- Capabilities     : CapEff=0000000001880000 (CAP_SYS_NICE + CAP_SYS_PTRACE + CAP_SYS_RESOURCE)
+- Wait Channel     : wchan=do_epoll_wait (zero nanosleep fallback!)
+- Open FDs         : fd 3 -> anon_inode:[eventpoll], fd 4 -> /proc/pressure/memory, fd 5 -> /proc/pressure/memory
+- Daemon Footprint : Pss=664 KiB, Private_Dirty=600 KiB, SwapPss=0 KiB, idle_poll_ms=15000, reclaimed_phys_mb=208
+- Settled Idle CPU : 15.0s steady-state sample spanning 1 full sweep (skipped_clean_procs 7217 -> 7260, zram_compact_runs 3 -> 3): 0 user jiffies + 1 kernel jiffy = 0.067% of 1 core (214x lower than v0.7's 14.30%!).
+
+6. carnot-debloat.rc Cold-Boot Diet & Properties
+------------------------------------------------
+- Active Props     : ro.carnot.version=1.4, ro.carnot.minimal_services=true, ro.carnot.binder_max_threads=16, ro.carnot.sysui.redirect_shade=true, ro.carnot.trim_telemetry=true, ro.carnot.microg_sigspoof=true, ro.config.low_ram=true, ro.sys.fw.bg_apps_limit=24, dalvik.vm.heaptargetutilization=0.78, persist.logd.size=65536, persist.traced.enable=0, ro.statsd.enable=false
+- Stopped Services : traced=stopped, traced_probes=stopped, statsd=stopped, incidentd=stopped, storaged=stopped, neuralnetworks_hal_service_aidl_sample_all=stopped, neuralnetworks_hal_service_aidl_sample_limited=stopped, neuralnetworks_hal_service_shim_sample=stopped (0 live processes across all 8 services; emulator-only goldfish-logcat unaffected on real phones).
+- Cold-Boot logd   : Pss=3.74 MiB (3,833 KiB vs 8.09 MiB in v1.0.1; emulator vendor init.ranchu.rc pre-sizes ring buffers before on boot while persist.logd.size=65536 applies cleanly on real devices).
+
+7. Patch 0003 v2 Status-Bar Swipe-Down Redirect Verified Live
+-------------------------------------------------------------
+- Starting from unlocked Home (mCurrentFocus=org.carnot.launcher/.CarnotLauncherActivity):
+  * Physical top-edge swipe-down (input swipe 540 5 540 1400 400) -> NotificationPanelViewController.fling(expand=true) -> tryLaunchCarnotPanel() + instantCollapse() -> mCurrentFocus=org.carnot.sysui/.CarnotPanelActivity!
+  * cmd statusbar expand-notifications and cmd statusbar expand-settings also redirect directly to org.carnot.sysui/.CarnotPanelActivity.
+
+8. Clean-Idle Standalone Cold-Boot RAM Comparison (2.5 GB Guest)
+----------------------------------------------------------------
+- Stock Android 15 (GSI baseline) : Used RAM 1,444.7 MiB
+- CarnotOS v1.0.1-kestrel         : Used RAM 1,000.2 MiB (live baseline #167: 1,014.2 MiB, 123 user procs, 1,668 threads)
+- CarnotOS v1.1.0-kestrel (cold)  : Used RAM   974.96 MiB (733.02 MiB used pss + 241.93 MiB kernel) = -469.7 MiB vs Stock!
+  * Free RAM (dumpsys)            : 1,541.28 MiB (1,578,274 KiB)
+  * MemAvailable (/proc/meminfo)  : 1,440.89 MiB (1,475,468 KiB)
+  * Kernel Metadata               : Slab 173.10 MiB (SUnreclaim 120.88 MiB), PageTables 63.01 MiB, KernelStack 23.42 MiB
+  * Process / Thread Count        : 116 userspace processes, 1,521 total threads (-147 threads vs v1.0.1!)
+
+9. Official microG v0.3.19.252432 Self-Check & WebView LoginActivity
+--------------------------------------------------------------------
+- Installed plain official com.google.android.gms-252432038.apk + com.android.vending-85222538.apk via adb install.
+- Self-Check UI visually and XML verified (5/5 core checks PASS):
+  [x] System spoofs signature
+  [x] microG Services installed
+  [x] microG Services has correct signature
+  [x] microG Companion / Play Store installed
+  [x] microG Companion / Play Store has correct signature
+- com.google.android.gms/org.microg.gms.auth.login.LoginActivity launched cleanly (Status: ok, 0 MissingWebViewPackageException crashes).
+- logcat -d -b crash after all tests: COMPLETELY EMPTY (0 crashes across all 10 Carnot apps, WebView Browser, and microG!).
+- Emulator left running, unlocked, and focused on org.carnot.launcher/.CarnotLauncherActivity.
