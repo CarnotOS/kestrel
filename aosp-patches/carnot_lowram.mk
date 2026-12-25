@@ -14,10 +14,12 @@
 PRODUCT_BRAND := CarnotOS
 PRODUCT_ENABLE_UFFD_GC := true
 
-# Target-aware heap and dex2oat sizing (96m/192m/1-thread on 2 GB Go a64; 128m/256m/2-thread on arm64)
-CARNOT_HEAP_GROWTH_LIMIT := $(if $(findstring a64,$(PRODUCT_NAME)),96m,128m)
-CARNOT_HEAP_SIZE := $(if $(findstring a64,$(PRODUCT_NAME)),192m,256m)
-CARNOT_DEX2OAT_THREADS := $(if $(findstring a64,$(PRODUCT_NAME)),1,2)
+# Target-aware heap and dex2oat sizing (96m/192m/1-thread on 2 GB Go a64; 128m/256m/2-thread on arm64).
+# Check both TARGET_PRODUCT (set globally by AOSP lunch before inherit-product) and PRODUCT_NAME.
+CARNOT_IS_A64 := $(findstring a64,$(TARGET_PRODUCT) $(PRODUCT_NAME))
+CARNOT_HEAP_GROWTH_LIMIT := $(if $(CARNOT_IS_A64),96m,128m)
+CARNOT_HEAP_SIZE := $(if $(CARNOT_IS_A64),192m,256m)
+CARNOT_DEX2OAT_THREADS := $(if $(CARNOT_IS_A64),1,2)
 
 PRODUCT_SYSTEM_EXT_PROPERTIES += \
     ro.carnot.version=1.4 \

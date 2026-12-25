@@ -1,0 +1,160 @@
+=== EROFS SUPERBLOCK (treble_arm64_bvN) ===
+Filesystem magic number:                      0xE0F5E1E2
+Filesystem blocks:                            261364
+Filesystem inode metadata start block:        0
+Filesystem shared xattr metadata start block: 0
+Filesystem root nid:                          72
+Filesystem compr_algs:                        lz4
+Filesystem sb_extslots:                       0
+Filesystem inode count:                       5013
+Filesystem created:                           Fri Dec 25 09:06:14 2026
+Filesystem features:                          sb_csum mtime xattr_filter 0padding compr_cfgs big_pcluster 
+Filesystem UUID:                              e2dc8b63-7ff2-573a-a63e-033595571a97
+=== CARNOT-MEMD INODE & KERNEL XATTR (treble_arm64_bvN) ===
+Path : /system/system_ext/bin/carnot-memd
+Size: 39112  On-disk size: 20480  regular file
+NID: 30860701   Links: 1   Layout: 3   Compression ratio: 52.36%
+Inode size: 64   Xattr size: 56
+Uid: 0   Gid: 2000  Access: 0755/rwxr-xr-x
+Timestamp: 2026-12-25 09:05:55.000000000
+
+ Ext:   logical offset   |  length :     physical offset    |  length
+   0:        0..   39112 |   39112 :  987561984.. 987582464 |   20480
+/system/system_ext/bin/carnot-memd: 1 extents found
+-rwxr-xr-x. 1 root 2000 u:object_r:carnot_memd_exec:s0 39112 Dec 25 09:05 /mnt/erofs_chk/system/system_ext/bin/carnot-memd
+kernel security.selinux: u:object_r:carnot_memd_exec:s0
+/mnt/erofs_chk/system/system_ext/bin/carnot-memd: ELF 64-bit LSB pie executable, ARM aarch64, version 1 (SYSV), dynamically linked, interpreter /system/bin/linker64, BuildID[md5/uuid]=10133f4807fb515dbfe53d0a946e7e5d, stripped
+=== INIT RC FILES (treble_arm64_bvN) ===
+-rw-r--r--. 1 root root u:object_r:system_file:s0 2121 Dec 25 09:05 /mnt/erofs_chk/system/system_ext/etc/init/carnot-debloat.rc
+-rw-r--r--. 1 root root u:object_r:system_file:s0 1227 Dec 25 09:05 /mnt/erofs_chk/system/system_ext/etc/init/carnot-memd.rc
+# CarnotOS 0.7 "Kestrel" - Android Init Service for carnot-memd
+# Installed to /system_ext/etc/init/carnot-memd.rc by Soong prebuilt_etc module carnot-memd.rc.
+service carnot-memd /system_ext/bin/carnot-memd --gms-compliant --compute-sched --grace 4 --swappiness 160 --ttl-ms 1500 --status-path /data/misc/carnot/status.txt
+    capabilities SYS_NICE SYS_PTRACE SYS_RESOURCE
+# CarnotOS Kestrel - PID 1 Init 10x Telemetry, Tracing & Idle Sample HAL Diet
+# Installed to /system_ext/etc/init/carnot-debloat.rc via Soong prebuilt_etc.
+#
+# Gated by ro.carnot.trim_telemetry=true so CTS/debug builds can opt out cleanly.
+# Keeps logd alive for crash diagnostics while shrinking ring buffers from 4x2 MiB
+# (8 MiB) down to 64 KiB each, and halts always-on telemetry/tracing daemons and
+# sample NNAPI HALs that burn idle DRAM and CPU.
+
+on boot && property:ro.carnot.trim_telemetry=true
+    # Disable Perfetto tracing before system_server spawns TracingMuxer threads
+    setprop persist.traced.enable 0
+    # Shrink logd ring buffers to 64 KiB (keeps logd alive for debugging)
+    setprop persist.logd.size 65536
+    setprop persist.logd.size.main 65536
+    setprop persist.logd.size.system 65536
+    setprop persist.logd.size.events 65536
+    setprop persist.logd.size.crash 65536
+
+on property:sys.boot_completed=1 && property:ro.carnot.trim_telemetry=true
+    # Re-assert low-RAM logd ring size and Perfetto off after persist props load
+    setprop persist.traced.enable 0
+    setprop persist.logd.size 65536
+    setprop persist.logd.size.main 65536
+    setprop persist.logd.size.system 65536
+    setprop persist.logd.size.events 65536
+    setprop persist.logd.size.crash 65536
+
+    # Stop always-on telemetry and tracing daemons (~18 MiB PhysDRAM + idle CPU saved)
+    stop traced
+    stop traced_probes
+=== CARNOT APKS & RRO OVERLAY INSIDE EROFS (treble_arm64_bvN) ===
+find: ‘/mnt/erofs_chk/system/bin’: Permission denied
+find: ‘/mnt/erofs_chk/system/system_ext/bin’: Permission denied
+find: ‘/mnt/erofs_chk/system/xbin’: Permission denied
+/mnt/erofs_chk/system/product/app/CarnotCalc
+/mnt/erofs_chk/system/product/app/CarnotCalc/CarnotCalc.apk
+/mnt/erofs_chk/system/product/app/CarnotClock
+/mnt/erofs_chk/system/product/app/CarnotClock/CarnotClock.apk
+/mnt/erofs_chk/system/product/app/CarnotFiles
+/mnt/erofs_chk/system/product/app/CarnotFiles/CarnotFiles.apk
+/mnt/erofs_chk/system/product/app/CarnotGallery
+/mnt/erofs_chk/system/product/app/CarnotGallery/CarnotGallery.apk
+/mnt/erofs_chk/system/product/app/CarnotMessages
+/mnt/erofs_chk/system/product/app/CarnotMessages/CarnotMessages.apk
+/mnt/erofs_chk/system/product/app/CarnotPhone
+/mnt/erofs_chk/system/product/app/CarnotPhone/CarnotPhone.apk
+/mnt/erofs_chk/system/system_ext/app/CarnotIME
+/mnt/erofs_chk/system/system_ext/app/CarnotIME/CarnotIME.apk
+/mnt/erofs_chk/system/system_ext/app/CarnotLauncher
+/mnt/erofs_chk/system/system_ext/app/CarnotLauncher/CarnotLauncher.apk
+/mnt/erofs_chk/system/system_ext/app/CarnotSettings
+/mnt/erofs_chk/system/system_ext/app/CarnotSettings/CarnotSettings.apk
+/mnt/erofs_chk/system/system_ext/etc/init/carnot-debloat.rc
+/mnt/erofs_chk/system/system_ext/etc/init/carnot-memd.rc
+/mnt/erofs_chk/system/system_ext/overlay/CarnotFrameworkOverlay.apk
+/mnt/erofs_chk/system/system_ext/priv-app/CarnotSystemUI
+/mnt/erofs_chk/system/system_ext/priv-app/CarnotSystemUI/CarnotSystemUI.apk
+=== SYSTEM_EXT BUILD.PROP (treble_arm64_bvN) ===
+ro.product.system_ext.name=carnot_treble_arm64_bvN
+ro.system_ext.build.fingerprint=CarnotOS/carnot_treble_arm64_bvN/tdgsi_arm64_ab:15/BP1A.250405.007/eng.ekansh:userdebug/test-keys
+ro.carnot.version=1.4
+ro.carnot.codename=Kestrel
+ro.carnot.minimal_services=true
+ro.carnot.binder_max_threads=16
+ro.carnot.sysui.redirect_shade=true
+ro.carnot.trim_telemetry=true
+ro.carnot.memd.grace=4
+ro.carnot.memd.swappiness=160
+ro.carnot.memd.ttl_ms=1500
+ro.carnot.memd.gms_compliant=true
+ro.carnot.memd.compute_sched=true
+ro.carnot.scudo.release_interval_ms=250
+ro.carnot.compat_scale.enabled=true
+ro.carnot.compat_scale.factor=0.8
+ro.carnot.compat_scale.min_short_edge_px=1080
+ro.carnot.microg_sigspoof=true
+ro.config.low_ram=true
+ro.sys.fw.bg_apps_limit=24
+ro.statsd.enable=false
+ro.iorapd.enable=false
+ro.surface_flinger.supports_background_blur=0
+ro.surface_flinger.use_color_management=false
+ro.hwui.prime_shader_cache=false
+ro.dalvik.vm.enable_uffd_gc=true
+ro.hwui.texture_cache_size=24
+ro.hwui.layer_cache_size=16
+ro.hwui.r_buffer_cache_size=4
+ro.hwui.path_cache_size=8
+ro.hwui.gradient_cache_size=1
+ro.hwui.drop_shadow_cache_size=2
+ro.hwui.texture_cache_flushrate=0.4
+ro.carnot.gsi.target=treble_arm64_bvN
+ro.carnot.gsi.arch=arm64
+ro.carnot.gsi.variant=vanilla
+ro.carnot.profile=arm64_standard
+=== PRODUCT BUILD.PROP (treble_arm64_bvN) ===
+ro.product.product.name=carnot_treble_arm64_bvN
+ro.product.build.fingerprint=CarnotOS/carnot_treble_arm64_bvN/tdgsi_arm64_ab:15/BP1A.250405.007/eng.ekansh:userdebug/test-keys
+ro.dalvik.vm.enable_uffd_gc=true
+persist.sys.sf.disable_blurs=1
+debug.sf.luma_sampling=0
+persist.traced.enable=0
+persist.device_config.runtime_native_boot.iorap_readahead_enable=false
+persist.logd.size=65536
+persist.logd.size.main=65536
+persist.logd.size.system=65536
+persist.logd.size.events=65536
+persist.logd.size.crash=65536
+dalvik.vm.heapstartsize=6m
+dalvik.vm.heapgrowthlimit=128m
+dalvik.vm.heapsize=256m
+dalvik.vm.heaptargetutilization=0.78
+dalvik.vm.heapminfree=512k
+dalvik.vm.heapmaxfree=4m
+dalvik.vm.jitmaxsize=2M
+dalvik.vm.madvise.odexfile.size=1048576
+dalvik.vm.madvise.vdexfile.size=1048576
+dalvik.vm.dex2oat-threads=2
+dalvik.vm.boot-dex2oat-threads=2
+dalvik.vm.dex2oat-resolve-startup-strings=true
+dalvik.vm.usejitprofiles=true
+pm.dexopt.first-boot=verify
+pm.dexopt.install=speed-profile
+pm.dexopt.bg-dexopt=speed-profile
+persist.device_config.on_device_personalization.global_kill_switch=true
+persist.device_config.adservices.global_kill_switch=true
+persist.device_config.adservices.adservice_system_service_enabled=false

@@ -1,29 +1,19 @@
 From: CarnotOS Project <dev@carnot-os.org>
 Subject: [PATCH] frameworks/base: CarnotOS minimal SystemServer v2 (-40 to -60 MiB)
 
-Live autopsy of standalone CarnotOS Android 15 (android-15.0.0_r26) shows
-system_server consuming 170.45 MiB PhysDRAM across 285 Binder services and
-214 threads. Expand ro.carnot.minimal_services=true pruning to all verified
-config-gated / optional ambient, ML, prediction, and telemetry services:
-  - ContentCapture, Attention, RotationResolver, SystemCaptions
-  - WearableSensing, OnDeviceIntelligence, AmbientContext
-  - MusicRecognition, Translation, ContextualSearch
-  - AppPrediction, SearchUi, Smartspace, WallpaperEffectsGeneration
-  - IncidentCompanion, BlobStore
-  - Cap BinderInternal.setMaxThreads() from 31 -> 16 via
-    ro.carnot.binder_max_threads (clamped to [8, 31]) to trim kernel/user
-    thread stacks and lock contention.
+Rebased cleanly onto AOSP android-15.0.0_r26 + TrebleDroid android-15.0.
+Expands ro.carnot.minimal_services=true pruning to verified optional ambient,
+ML, prediction, and telemetry services while capping BinderInternal.setMaxThreads()
+from 31 -> 16 via ro.carnot.binder_max_threads (clamped to [8, 31]).
 
 STRICTLY PRESERVED for 100% SystemUI, Play Store, microG, and CTS compliance:
   - DreamManagerService (required by SystemUI Dagger graph)
   - AppSearchManagerService, GameManagerService, BackupManagerService,
-    AutofillManagerService, TextToSpeechManagerService.
+    AutofillManagerService, TextToSpeechManagerService, ClipboardService.
 
 ---
- services/java/com/android/server/SystemServer.java | 105 ++++++++++++++++++---
- 1 file changed, 74 insertions(+), 31 deletions(-)
-
 diff --git a/services/java/com/android/server/SystemServer.java b/services/java/com/android/server/SystemServer.java
+index 92dbf63b3..6f30065e3 100644
 --- a/services/java/com/android/server/SystemServer.java
 +++ b/services/java/com/android/server/SystemServer.java
 @@ -472,6 +472,12 @@ public final class SystemServer implements Dumpable {
@@ -39,7 +29,9 @@ diff --git a/services/java/com/android/server/SystemServer.java b/services/java/
      private final int mFactoryTestMode;
      private Timer mProfilerSnapshotTimer;
  
-@@ -612,5 +618,9 @@ public final class SystemServer implements Dumpable {
+@@ -873,7 +879,11 @@ public final class SystemServer implements Dumpable {
+             BinderInternal.disableBackgroundScheduling(true);
+ 
              // Increase the number of binder threads in system_server
 -            BinderInternal.setMaxThreads(sMaxBinderThreads);
 +            final int maxBinderThreads = CARNOT_MINIMAL_SERVICES
@@ -48,19 +40,18 @@ diff --git a/services/java/com/android/server/SystemServer.java b/services/java/
 +            Slog.i(TAG, "CarnotOS: system_server Binder max threads=" + maxBinderThreads);
 +            BinderInternal.setMaxThreads(maxBinderThreads);
  
-             // Ensure binder calls into the system always run at foreground priority.
-             BinderInternal.disableBackgroundScheduling(true);
-@@ -1998,34 +2008,42 @@ public final class SystemServer implements Dumpable {
+             // Prepare the main looper thread (this thread).
+             android.os.Process.setThreadPriority(
+@@ -1996,7 +2006,7 @@ public final class SystemServer implements Dumpable {
              }
+             t.traceEnd();
  
-             if (deviceHasConfigString(context,
--                    R.string.config_defaultMusicRecognitionService)) {
-+                    R.string.config_defaultMusicRecognitionService) && !CARNOT_MINIMAL_SERVICES) {
+-            if (deviceHasConfigString(context,
++            if (!CARNOT_MINIMAL_SERVICES && deviceHasConfigString(context,
+                     R.string.config_defaultMusicRecognitionService)) {
                  t.traceBegin("StartMusicRecognitionManagerService");
-                 mSystemServiceManager.startService(MUSIC_RECOGNITION_MANAGER_SERVICE_CLASS);
-                 t.traceEnd();
-             } else {
-                 Slog.d(TAG,
+                 mSystemServiceManager.startService(MusicRecognitionManagerService.class);
+@@ -2006,25 +2016,33 @@ public final class SystemServer implements Dumpable {
                          "MusicRecognitionManagerService not defined by OEM or disabled by flag");
              }
  
@@ -68,27 +59,20 @@ diff --git a/services/java/com/android/server/SystemServer.java b/services/java/
 -            startAttentionService(context, t);
 -            startRotationResolverService(context, t);
 -            startSystemCaptionsManagerService(context, t);
+-            startTextToSpeechManagerService(context, t);
+-            if (!isWatch || !android.server.Flags.removeWearableSensingServiceFromWear()) {
+-                startWearableSensingService(t);
 +            if (!CARNOT_MINIMAL_SERVICES) {
 +                startContentCaptureService(context, t);
 +                startAttentionService(context, t);
 +                startRotationResolverService(context, t);
 +                startSystemCaptionsManagerService(context, t);
-+            } else {
-+                Slog.i(TAG, "CarnotOS: skipped ContentCapture/Attention/RotationResolver/SystemCaptions");
-+            }
-             startTextToSpeechManagerService(context, t);
--            if (!isWatch || !android.server.Flags.removeWearableSensingServiceFromWear()) {
--                startWearableSensingService(t);
--            } else {
+             } else {
 -                Slog.d(TAG, "Not starting WearableSensingService");
--            }
++                Slog.i(TAG, "CarnotOS: skipped ContentCapture/Attention/RotationResolver/SystemCaptions");
+             }
 -            startOnDeviceIntelligenceService(t);
--
--            if (deviceHasConfigString(
--                    context, R.string.config_defaultAmbientContextDetectionService)) {
--                t.traceBegin("StartAmbientContextService");
--                mSystemServiceManager.startService(AmbientContextManagerService.class);
--                t.traceEnd();
++            startTextToSpeechManagerService(context, t);
 +            if (!CARNOT_MINIMAL_SERVICES) {
 +                if (!isWatch || !android.server.Flags.removeWearableSensingServiceFromWear()) {
 +                    startWearableSensingService(t);
@@ -96,7 +80,12 @@ diff --git a/services/java/com/android/server/SystemServer.java b/services/java/
 +                    Slog.d(TAG, "Not starting WearableSensingService");
 +                }
 +                startOnDeviceIntelligenceService(t);
-+
+ 
+-            if (deviceHasConfigString(
+-                    context, R.string.config_defaultAmbientContextDetectionService)) {
+-                t.traceBegin("StartAmbientContextService");
+-                mSystemServiceManager.startService(AmbientContextManagerService.class);
+-                t.traceEnd();
 +                if (deviceHasConfigString(
 +                        context, R.string.config_defaultAmbientContextDetectionService)) {
 +                    t.traceBegin("StartAmbientContextService");
@@ -111,38 +100,23 @@ diff --git a/services/java/com/android/server/SystemServer.java b/services/java/
              }
  
              // System Speech Recognition Service
-@@ -2060,13 +2078,19 @@ public final class SystemServer implements Dumpable {
-             // Translation service
--            if (deviceHasConfigString(context, R.string.config_defaultTranslationService)) {
-+            if (!CARNOT_MINIMAL_SERVICES && deviceHasConfigString(
-+                    context, R.string.config_defaultTranslationService)) {
-                 t.traceBegin("StartTranslationManagerService");
-                 mSystemServiceManager.startService(TRANSLATION_MANAGER_SERVICE_CLASS);
-                 t.traceEnd();
-+            } else if (CARNOT_MINIMAL_SERVICES) {
-+                Slog.i(TAG, "CarnotOS: skipped TranslationManagerService");
-             }
+@@ -2033,12 +2051,13 @@ public final class SystemServer implements Dumpable {
+             t.traceEnd();
  
-             // ContextualSearch service (Android 15 Circle-to-Search hook)
--            if (deviceHasConfigString(context, R.string.config_defaultContextualSearchPackageName)) {
-+            if (!CARNOT_MINIMAL_SERVICES && deviceHasConfigString(
-+                    context, R.string.config_defaultContextualSearchPackageName)) {
-                 t.traceBegin("StartContextualSearchManagerService");
-                 mSystemServiceManager.startService(CONTEXTUAL_SEARCH_MANAGER_SERVICE_CLASS);
-                 t.traceEnd();
-+            } else if (CARNOT_MINIMAL_SERVICES) {
-+                Slog.i(TAG, "CarnotOS: skipped ContextualSearchManagerService");
-             }
-@@ -2410,31 +2434,42 @@ public final class SystemServer implements Dumpable {
              // App prediction manager service
 -            if (deviceHasConfigString(context, R.string.config_defaultAppPredictionService)) {
 +            if (!CARNOT_MINIMAL_SERVICES && deviceHasConfigString(
 +                    context, R.string.config_defaultAppPredictionService)) {
                  t.traceBegin("StartAppPredictionService");
-                 mSystemServiceManager.startService(APP_PREDICTION_MANAGER_SERVICE_CLASS);
+                 mSystemServiceManager.startService(AppPredictionManagerService.class);
                  t.traceEnd();
-+            } else if (CARNOT_MINIMAL_SERVICES) {
-+                Slog.i(TAG, "CarnotOS: skipped AppPredictionManagerService");
+             } else {
+-                Slog.d(TAG, "AppPredictionService not defined by OEM");
++                Slog.d(TAG, "AppPredictionService not defined by OEM or disabled by CarnotOS");
+             }
+ 
+             // Content suggestions manager service
+@@ -2051,14 +2070,18 @@ public final class SystemServer implements Dumpable {
              }
  
              // Search UI manager service
@@ -150,7 +124,7 @@ diff --git a/services/java/com/android/server/SystemServer.java b/services/java/
 +            if (!CARNOT_MINIMAL_SERVICES && deviceHasConfigString(
 +                    context, R.string.config_defaultSearchUiService)) {
                  t.traceBegin("StartSearchUiService");
-                 mSystemServiceManager.startService(SEARCH_UI_MANAGER_SERVICE_CLASS);
+                 mSystemServiceManager.startService(SearchUiManagerService.class);
                  t.traceEnd();
 +            } else if (CARNOT_MINIMAL_SERVICES) {
 +                Slog.i(TAG, "CarnotOS: skipped SearchUiManagerService");
@@ -161,51 +135,79 @@ diff --git a/services/java/com/android/server/SystemServer.java b/services/java/
 +            if (!CARNOT_MINIMAL_SERVICES && deviceHasConfigString(
 +                    context, R.string.config_defaultSmartspaceService)) {
                  t.traceBegin("StartSmartspaceService");
-                 mSystemServiceManager.startService(SMARTSPACE_MANAGER_SERVICE_CLASS);
+                 mSystemServiceManager.startService(SmartspaceManagerService.class);
                  t.traceEnd();
-+            } else if (CARNOT_MINIMAL_SERVICES) {
-+                Slog.i(TAG, "CarnotOS: skipped SmartspaceManagerService");
+@@ -2067,7 +2090,7 @@ public final class SystemServer implements Dumpable {
              }
  
-             // Wallpaper effects generation service
--            if (deviceHasConfigString(
-+            if (!CARNOT_MINIMAL_SERVICES && deviceHasConfigString(
-                     context, R.string.config_defaultWallpaperEffectsGenerationService)) {
+             // Contextual search manager service
+-            if (deviceHasConfigString(context,
++            if (!CARNOT_MINIMAL_SERVICES && deviceHasConfigString(context,
+                     R.string.config_defaultContextualSearchPackageName)) {
+                 t.traceBegin("StartContextualSearchService");
+                 mSystemServiceManager.startService(ContextualSearchManagerService.class);
+@@ -2347,11 +2370,13 @@ public final class SystemServer implements Dumpable {
+             }
+ 
+             // WallpaperEffectsGeneration manager service
+-            if (deviceHasConfigString(context,
++            if (!CARNOT_MINIMAL_SERVICES && deviceHasConfigString(context,
+                 R.string.config_defaultWallpaperEffectsGenerationService)) {
                  t.traceBegin("StartWallpaperEffectsGenerationService");
-                 mSystemServiceManager.startService(
-                         WALLPAPER_EFFECTS_GENERATION_MANAGER_SERVICE_CLASS);
+                 mSystemServiceManager.startService(WallpaperEffectsGenerationManagerService.class);
                  t.traceEnd();
 +            } else if (CARNOT_MINIMAL_SERVICES) {
 +                Slog.i(TAG, "CarnotOS: skipped WallpaperEffectsGenerationManagerService");
              }
  
-             // Content suggestions service
-@@ -2640,12 +2675,20 @@ public final class SystemServer implements Dumpable {
-             // Incident companion service (telemetry/bugreport anomaly helper)
--            t.traceBegin("StartIncidentCompanionService");
--            mSystemServiceManager.startService(IncidentCompanionService.class);
--            t.traceEnd();
-+            if (!CARNOT_MINIMAL_SERVICES) {
-+                t.traceBegin("StartIncidentCompanionService");
-+                mSystemServiceManager.startService(IncidentCompanionService.class);
-+                t.traceEnd();
-+            } else {
-+                Slog.i(TAG, "CarnotOS: skipped IncidentCompanionService");
-+            }
+             t.traceBegin("StartAudioService");
+@@ -2545,9 +2570,13 @@ public final class SystemServer implements Dumpable {
+                 t.traceEnd();
+             }
  
-             // BlobStore manager service (shared ML/data blob cache)
--            t.traceBegin("StartBlobStoreManagerService");
--            mSystemServiceManager.startService(BLOB_STORE_MANAGER_SERVICE_CLASS);
+-            t.traceBegin(START_BLOB_STORE_SERVICE);
+-            mSystemServiceManager.startService(BlobStoreManagerService.class);
 -            t.traceEnd();
 +            if (!CARNOT_MINIMAL_SERVICES) {
-+                t.traceBegin("StartBlobStoreManagerService");
-+                mSystemServiceManager.startService(BLOB_STORE_MANAGER_SERVICE_CLASS);
++                t.traceBegin(START_BLOB_STORE_SERVICE);
++                mSystemServiceManager.startService(BlobStoreManagerService.class);
 +                t.traceEnd();
 +            } else {
 +                Slog.i(TAG, "CarnotOS: skipped BlobStoreManagerService");
 +            }
  
-             // DreamManagerService, AppSearch, GameManager, BackupManager, and Autofill
-             // are intentionally preserved for 100% SystemUI, Play Store, microG & CTS safety.
--- 
-2.45.0
+             // Dreams (interactive idle-time views, a/k/a screen savers, and doze mode)
+             t.traceBegin("StartDreamManager");
+@@ -2845,9 +2874,13 @@ public final class SystemServer implements Dumpable {
+         t.traceEnd();
+ 
+         // Incidentd and dumpstated helper
+-        t.traceBegin("StartIncidentCompanionService");
+-        mSystemServiceManager.startService(IncidentCompanionService.class);
+-        t.traceEnd();
++        if (!CARNOT_MINIMAL_SERVICES) {
++            t.traceBegin("StartIncidentCompanionService");
++            mSystemServiceManager.startService(IncidentCompanionService.class);
++            t.traceEnd();
++        } else {
++            Slog.i(TAG, "CarnotOS: skipped IncidentCompanionService");
++        }
+ 
+         // SdkSandboxManagerService
+         t.traceBegin("StarSdkSandboxManagerService");
+@@ -2910,12 +2943,13 @@ public final class SystemServer implements Dumpable {
+         }
+ 
+         // Translation manager service
+-        if (deviceHasConfigString(context, R.string.config_defaultTranslationService)) {
++        if (!CARNOT_MINIMAL_SERVICES && deviceHasConfigString(
++                context, R.string.config_defaultTranslationService)) {
+             t.traceBegin("StartTranslationManagerService");
+             mSystemServiceManager.startService(TranslationManagerService.class);
+             t.traceEnd();
+         } else {
+-            Slog.d(TAG, "TranslationService not defined by OEM");
++            Slog.d(TAG, "TranslationService not defined by OEM or disabled by CarnotOS");
+         }
+ 
+         // NOTE: ClipboardService depends on ContentCapture and Autofill

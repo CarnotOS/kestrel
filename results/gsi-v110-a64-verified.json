@@ -1,0 +1,140 @@
+{
+  "mode": "staging",
+  "target": "treble_a64_bvN",
+  "variant": "vanilla",
+  "ok": true,
+  "passed_count": 26,
+  "failed_count": 0,
+  "checks": [
+    {
+      "name": "staging_dir",
+      "passed": true,
+      "detail": "Inspecting /mnt/carnot/aosp/out/target/product/tdgsi_a64_ab"
+    },
+    {
+      "name": "carnot_memd_binary",
+      "passed": true,
+      "detail": "Found system/system_ext/bin/carnot-memd (ELF32 ARM, 22776 B)"
+    },
+    {
+      "name": "carnot_memd_rc",
+      "passed": true,
+      "detail": "Valid init rc at system/system_ext/etc/init/carnot-memd.rc"
+    },
+    {
+      "name": "carnot_debloat_rc",
+      "passed": true,
+      "detail": "Valid telemetry/logd diet rc at system/system_ext/etc/init/carnot-debloat.rc"
+    },
+    {
+      "name": "apk_CarnotLauncher",
+      "passed": true,
+      "detail": "Found system/system_ext/app/CarnotLauncher/CarnotLauncher.apk (70046 B, valid APK)"
+    },
+    {
+      "name": "apk_CarnotIME",
+      "passed": true,
+      "detail": "Found system/system_ext/app/CarnotIME/CarnotIME.apk (33246 B, valid APK)"
+    },
+    {
+      "name": "apk_CarnotFiles",
+      "passed": true,
+      "detail": "Found system/product/app/CarnotFiles/CarnotFiles.apk (49566 B, valid APK)"
+    },
+    {
+      "name": "apk_CarnotClock",
+      "passed": true,
+      "detail": "Found system/product/app/CarnotClock/CarnotClock.apk (41374 B, valid APK)"
+    },
+    {
+      "name": "apk_CarnotCalc",
+      "passed": true,
+      "detail": "Found system/product/app/CarnotCalc/CarnotCalc.apk (33182 B, valid APK)"
+    },
+    {
+      "name": "apk_CarnotSystemUI",
+      "passed": true,
+      "detail": "Found system/system_ext/priv-app/CarnotSystemUI/CarnotSystemUI.apk (45470 B, valid APK)"
+    },
+    {
+      "name": "build_props_files",
+      "passed": true,
+      "detail": "Parsed 3 prop file(s): system/build.prop, system/system_ext/etc/build.prop, system/product/etc/build.prop"
+    },
+    {
+      "name": "prop_ro.carnot.version",
+      "passed": true,
+      "detail": "ro.carnot.version='1.4'"
+    },
+    {
+      "name": "prop_ro.config.low_ram",
+      "passed": true,
+      "detail": "ro.config.low_ram=true"
+    },
+    {
+      "name": "prop_persist.sys.sf.disable_blurs",
+      "passed": true,
+      "detail": "persist.sys.sf.disable_blurs=1"
+    },
+    {
+      "name": "prop_ro.surface_flinger.supports_background_blur",
+      "passed": true,
+      "detail": "ro.surface_flinger.supports_background_blur=0"
+    },
+    {
+      "name": "prop_ro.carnot.scudo.release_interval_ms",
+      "passed": true,
+      "detail": "ro.carnot.scudo.release_interval_ms=250"
+    },
+    {
+      "name": "prop_ro.dalvik.vm.enable_uffd_gc",
+      "passed": true,
+      "detail": "ro.dalvik.vm.enable_uffd_gc=true"
+    },
+    {
+      "name": "prop_dalvik.vm.heaptargetutilization",
+      "passed": true,
+      "detail": "dalvik.vm.heaptargetutilization=0.78"
+    },
+    {
+      "name": "prop_ro.carnot.compat_scale.enabled",
+      "passed": true,
+      "detail": "ro.carnot.compat_scale.enabled=true"
+    },
+    {
+      "name": "prop_ro.carnot.compat_scale.factor",
+      "passed": true,
+      "detail": "ro.carnot.compat_scale.factor=0.8"
+    },
+    {
+      "name": "prop_ro.carnot.microg_sigspoof",
+      "passed": true,
+      "detail": "ro.carnot.microg_sigspoof=true"
+    },
+    {
+      "name": "selinux_file_contexts",
+      "passed": true,
+      "detail": "system/system_ext/etc/selinux/system_ext_file_contexts: carnot_memd_exec matches both system_ext and system/system_ext (/(system_ext|system/system_ext)/bin/carnot-memd)"
+    },
+    {
+      "name": "selinux_enforcing",
+      "passed": true,
+      "detail": "No permissive carnot_memd domain found"
+    },
+    {
+      "name": "variant_vanilla_clean",
+      "passed": true,
+      "detail": "Vanilla image free of stock GMS/Velvet bloat"
+    },
+    {
+      "name": "system_image_file",
+      "passed": true,
+      "detail": "Valid raw EROFS image (913698816 bytes) (dump.erofs OK)"
+    },
+    {
+      "name": "erofs_memd_selinux_xattr",
+      "passed": true,
+      "detail": "EROFS xattr OK: /system/system_ext/bin/carnot-memd -> u:object_r:carnot_memd_exec:s0"
+    }
+  ]
+}
